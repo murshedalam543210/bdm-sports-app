@@ -71,7 +71,7 @@ const styles = StyleSheet.create({
   tileTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   notice: { color: GOLD, backgroundColor: '#19150D', borderRadius: 10, padding: 12, marginTop: 14, fontSize: 12, lineHeight: 18 },
   panel: { backgroundColor: '#151515', borderColor: '#30291C', borderWidth: 1, borderRadius: 14, padding: 16, marginBottom: 14, gap: 10 },
-  nav: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: '#29231A', paddingVertical: 10, backgroundColor: '#0D0D0D' },
+  nav: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: '#29231A', paddingTop: 10, paddingBottom: 34, backgroundColor: '#0D0D0D' },
   navItem: { flex: 1, alignItems: 'center', paddingVertical: 8 },
   navText: { color: '#777777', fontSize: 11, fontWeight: '700' },
   navActive: { color: GOLD }
