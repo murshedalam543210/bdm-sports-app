@@ -50,7 +50,7 @@ async function handle(request, env) {
     await env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(user.sub).run();
     const wallet = await env.DB.prepare("SELECT balance FROM wallets WHERE user_id = ?").bind(user.sub).first();
     const tx = await env.DB.prepare("SELECT id, type, from_user_id, to_user_id, amount, created_at FROM wallet_transactions WHERE from_user_id = ? OR to_user_id = ? ORDER BY created_at DESC LIMIT 50").bind(user.sub, user.sub).all();
-    return json({ balance: wallet.balance, transactions: tx.results || [] });
+    return json({ balance: wallet.balance, transactions: tx.results || [], isMainAdmin: !!env.MAIN_ADMIN_UID && user.sub === env.MAIN_ADMIN_UID });
   }
   if (request.method === "POST" && url.pathname === "/admin/transfer") {
     const user = await authenticate(request, env);
