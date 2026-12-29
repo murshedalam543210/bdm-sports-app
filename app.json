@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.bdmsports.app",
-      "androidNavigationBar": { "backgroundColor": "#080808", "barStyle": "light-content", "visible": "true" },
+      "androidNavigationBar": { "backgroundColor": "#080808", "barStyle": "light-content" },
       "adaptiveIcon": {
         "foregroundImage": "./icon.png",
         "backgroundColor": "#080808",
