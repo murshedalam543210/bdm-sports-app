@@ -1,6 +1,12 @@
+const corsHeaders = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-headers": "authorization, content-type, idempotency-key",
+  "access-control-max-age": "86400"
+};
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
-  headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  headers: { ...corsHeaders, "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
 async function verifyFirebaseToken(token, projectId) {
@@ -79,7 +85,12 @@ async function handle(request, env) {
 
 export default {
   async fetch(request, env) {
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
     try { return await handle(request, env); }
-    catch (error) { return json({ error: String(error && error.message || "Request failed") }, 401); }
+    catch (error) {
+      const message = String(error && error.message || "Request failed");
+      const status = message === "Sign in is required" || message.includes("token") || message.includes("Token") ? 401 : 500;
+      return json({ error: message }, status);
+    }
   }
 };
