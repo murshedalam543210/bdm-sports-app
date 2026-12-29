@@ -1,0 +1,25 @@
+{
+  "expo": {
+    "name": "BDM Sports App",
+    "slug": "bdm-sports-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "icon": "./icon.png",
+    "splash": {
+      "image": "./splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#080808"
+    },
+    "android": {
+      "package": "com.bdmsports.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./icon.png",
+        "backgroundColor": "#080808",
+        "monochromeImage": "./android-icon-monochrome.png"
+      }
+    },
+    "web": { "favicon": "./favicon.png" },
+    "extra": { "eas": { "projectId": "c7b2462c-a4c5-4de5-9e50-a487c6e8d8e7" } }
+  }
+}
