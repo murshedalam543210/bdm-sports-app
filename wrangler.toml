@@ -1,0 +1,8 @@
+name = "bdm-sports-wallet-api"
+main = "backend/worker.js"
+compatibility_date = "2026-12-29"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bdm-sports-wallet"
+database_id = "4cb88979-a389-4e1f-ad15-51a76984f16b"
