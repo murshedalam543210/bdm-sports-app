@@ -1,0 +1,28 @@
+{
+  "project_info": {
+    "project_number": "518650054571",
+    "project_id": "bdm-sports",
+    "storage_bucket": "bdm-sports.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:518650054571:android:089728c8b8c9fc9f8df4ee",
+        "android_client_info": {
+          "package_name": "com.bdmsports.app"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "AIzaSyCoyB-9UPuSshJNpmCyKRLKKU2qr0pUTOo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
