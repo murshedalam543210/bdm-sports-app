@@ -2,6 +2,9 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 jobs:
   build:
@@ -13,11 +16,13 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: npm
+          node-version: 22
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
+
+      - name: Validate Expo configuration
+        run: npx expo config --type public
 
       - name: Setup Expo / EAS
         uses: expo/expo-github-action@v8
@@ -25,9 +30,7 @@ jobs:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
 
-      - name: Init and Build Android APK
+      - name: Build Android APK
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: |
-          npx eas-cli@latest init --id c7b2462c-a4c5-4de5-9e50-a487c6e8d8e7 --non-interactive
-          npx eas-cli@latest build --platform android --profile preview --non-interactive
+        run: npx eas-cli@latest build --platform android --profile preview --non-interactive
