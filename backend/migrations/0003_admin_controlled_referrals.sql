@@ -76,7 +76,3 @@ CREATE TABLE IF NOT EXISTS referrals (
 );
 CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_uid, created_at DESC);
 
-CREATE TRIGGER IF NOT EXISTS referral_settings_admin_only_insert
-BEFORE INSERT ON referral_settings
-WHEN NEW.updated_by <> (SELECT user_id FROM wallets WHERE user_id = NEW.updated_by LIMIT 1)
-BEGIN SELECT RAISE(ABORT, 'INVALID_SETTINGS_ACTOR'); END;
