@@ -18,8 +18,8 @@ async function verifyFirebaseToken(token, projectId) {
   const now = Math.floor(Date.now() / 1000);
   if (header.alg !== "RS256" || !header.kid) throw new Error("Invalid token header");
   if (claims.aud !== projectId || claims.iss !== `https://securetoken.google.com/${projectId}`) throw new Error("Wrong token audience");
-  if (!claims.sub || claims.sub !== claims.user_id && claims.user_id) throw new Error("Invalid subject");
-  if (!claims.exp || claims.exp <= now || !claims.iat || claims.iat > now + 60) throw new Error("Expired token");
+  if (typeof claims.sub !== "string" || claims.sub.length < 1 || (claims.user_id && claims.sub !== claims.user_id)) throw new Error("Invalid subject");
+  if (!Number.isInteger(claims.exp) || claims.exp <= now || !Number.isInteger(claims.iat) || claims.iat > now + 60 || claims.iat < now - 3600) throw new Error("Expired or invalid token timestamps");
   const response = await fetch("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com");
   if (!response.ok) throw new Error("Unable to verify token");
   const jwks = await response.json();
