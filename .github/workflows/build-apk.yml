@@ -12,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      EXPO_PUBLIC_WALLET_API_URL: https://bdm-sports-app.murshedalam543210.workers.dev
     timeout-minutes: 45
     steps:
       - name: Checkout repository
