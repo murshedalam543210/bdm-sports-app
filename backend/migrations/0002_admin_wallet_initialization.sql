@@ -20,3 +20,12 @@ BEFORE DELETE ON admin_wallet_initializations
 BEGIN
   SELECT RAISE(ABORT, 'ADMIN_WALLET_INITIALIZATION_IMMUTABLE');
 END;
+
+CREATE TRIGGER IF NOT EXISTS admin_wallet_initialization_requires_zero_balance
+BEFORE INSERT ON admin_wallet_initializations
+BEGIN
+  SELECT CASE
+    WHEN NOT EXISTS (SELECT 1 FROM wallets WHERE user_id = NEW.admin_uid AND balance = 0)
+    THEN RAISE(ABORT, 'ADMIN_WALLET_MUST_START_AT_ZERO')
+  END;
+END;
