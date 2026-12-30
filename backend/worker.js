@@ -1,7 +1,7 @@
 const corsHeaders = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, OPTIONS",
-  "access-control-allow-headers": "authorization, content-type, idempotency-key, x-wallet-seed-secret",
+  "access-control-allow-headers": "authorization, content-type, idempotency-key",
   "access-control-max-age": "86400"
 };
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
@@ -55,14 +55,13 @@ async function handle(request, env) {
   if (request.method === "POST" && url.pathname === "/admin/initialize-wallet") {
     const user = await authenticate(request, env);
     if (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID) return json({ error: "Only the Main Admin can initialize this wallet" }, 403);
-    if (!env.ADMIN_WALLET_SEED_SECRET) return json({ error: "One-time wallet initialization is not configured" }, 503);
-    const suppliedSecret = request.headers.get("x-wallet-seed-secret") || "";
-    if (suppliedSecret.length !== env.ADMIN_WALLET_SEED_SECRET.length || suppliedSecret !== env.ADMIN_WALLET_SEED_SECRET) return json({ error: "Invalid initialization authorization" }, 403);
+    const configuredAmount = Number(env.ADMIN_WALLET_SEED_AMOUNT);
+    if (!Number.isSafeInteger(configuredAmount) || configuredAmount < 1 || configuredAmount > 100000000) return json({ error: "One-time wallet initialization amount is not configured" }, 503);
     let body;
     try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
     const amount = Number(body.amount);
     const requestId = typeof body.requestId === "string" ? body.requestId : "";
-    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000) return json({ error: "Amount must be a whole number between 1 and 100,000,000" }, 400);
+    if (amount !== configuredAmount) return json({ error: "Amount does not match the owner-approved initialization amount" }, 400);
     if (!/^[A-Za-z0-9_-]{16,80}$/.test(requestId)) return json({ error: "A valid unique requestId is required" }, 400);
     const existing = await env.DB.prepare("SELECT initialization_id, amount, applied_at FROM admin_wallet_initializations WHERE admin_uid = ?").bind(user.sub).first();
     if (existing) {
