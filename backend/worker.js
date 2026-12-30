@@ -122,7 +122,10 @@ async function handle(request, env) {
     try {
       if (bonus > 0) {
         if (!env.MAIN_ADMIN_UID) return json({ error: "Main Admin is not configured" }, 503);
-        await env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(env.MAIN_ADMIN_UID).run();
+        await env.DB.batch([
+          env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(env.MAIN_ADMIN_UID),
+          env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(inviter.user_id)
+        ]);
         bonusTransactionId = crypto.randomUUID();
         await env.DB.batch([
           env.DB.prepare("INSERT INTO referrals (id, referrer_uid, referred_uid, referral_code, status, bonus_amount, bonus_transaction_id, created_at) VALUES (?, ?, ?, ?, 'SUCCESS', ?, ?, ?)").bind(referralId, inviter.user_id, user.sub, code, bonus, bonusTransactionId, now),
