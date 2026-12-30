@@ -92,7 +92,9 @@ async function handle(request, env) {
         created = await env.DB.prepare("SELECT referral_code FROM referral_profiles WHERE user_id = ?").bind(user.sub).first();
       }
       if (!created) return json({ error: "Could not create referral code" }, 503);
-      return json({ referralCode: created.referral_code, successfulReferrals: 0, playerReferralEnabled: false, bonusEnabled: false, bonusAmount: 0 });
+      const settings = await env.DB.prepare("SELECT player_referral_enabled, bonus_enabled, bonus_amount FROM referral_settings WHERE id = 1").first();
+      const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM referrals WHERE referrer_uid = ?").bind(user.sub).first();
+      return json({ referralCode: created.referral_code, successfulReferrals: count.total || 0, playerReferralEnabled: user.sub === env.MAIN_ADMIN_UID || !!settings?.player_referral_enabled, bonusEnabled: !!settings?.bonus_enabled, bonusAmount: settings?.bonus_amount || 0, isMainAdmin: user.sub === env.MAIN_ADMIN_UID });
     }
     const settings = await env.DB.prepare("SELECT player_referral_enabled, bonus_enabled, bonus_amount FROM referral_settings WHERE id = 1").first();
     const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM referrals WHERE referrer_uid = ?").bind(user.sub).first();
