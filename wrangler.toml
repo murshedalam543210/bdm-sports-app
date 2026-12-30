@@ -2,6 +2,8 @@ name = "bdm-sports-app"
 main = "backend/worker.js"
 compatibility_date = "2026-12-29"
 
+[previews]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "bdm-sports-wallet"

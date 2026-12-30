@@ -18,8 +18,8 @@ async function verifyFirebaseToken(token, projectId) {
   const now = Math.floor(Date.now() / 1000);
   if (header.alg !== "RS256" || !header.kid) throw new Error("Invalid token header");
   if (claims.aud !== projectId || claims.iss !== `https://securetoken.google.com/${projectId}`) throw new Error("Wrong token audience");
-  if (!claims.sub || claims.sub !== claims.user_id && claims.user_id) throw new Error("Invalid subject");
-  if (!claims.exp || claims.exp <= now || !claims.iat || claims.iat > now + 60) throw new Error("Expired token");
+  if (typeof claims.sub !== "string" || claims.sub.length < 1 || (claims.user_id && claims.sub !== claims.user_id)) throw new Error("Invalid subject");
+  if (!Number.isInteger(claims.exp) || claims.exp <= now || !Number.isInteger(claims.iat) || claims.iat > now + 60 || claims.iat < now - 3600) throw new Error("Expired or invalid token timestamps");
   const response = await fetch("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com");
   if (!response.ok) throw new Error("Unable to verify token");
   const jwks = await response.json();
@@ -78,6 +78,86 @@ async function handle(request, env) {
     const result = await env.DB.prepare("SELECT initialization_id, amount, applied_at FROM admin_wallet_initializations WHERE admin_uid = ?").bind(user.sub).first();
     if (!result || result.initialization_id !== requestId || !result.applied_at) return json({ error: "Initialization was not applied; check the wallet audit record" }, 409);
     return json({ ok: true, amount: result.amount, appliedAt: result.applied_at });
+  }
+  if (request.method === "GET" && url.pathname === "/referrals") {
+    const user = await authenticate(request, env);
+    const code = await env.DB.prepare("SELECT referral_code FROM referral_profiles WHERE user_id = ?").bind(user.sub).first();
+    if (!code) {
+      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let created = null;
+      for (let attempt = 0; attempt < 5 && !created; attempt++) {
+        const bytes = crypto.getRandomValues(new Uint8Array(8));
+        const referralCode = Array.from(bytes, b => alphabet[b % alphabet.length]).join("");
+        await env.DB.prepare("INSERT OR IGNORE INTO referral_profiles (user_id, referral_code, created_at) VALUES (?, ?, ?)").bind(user.sub, referralCode, new Date().toISOString()).run();
+        created = await env.DB.prepare("SELECT referral_code FROM referral_profiles WHERE user_id = ?").bind(user.sub).first();
+      }
+      if (!created) return json({ error: "Could not create referral code" }, 503);
+      const settings = await env.DB.prepare("SELECT player_referral_enabled, bonus_enabled, bonus_amount FROM referral_settings WHERE id = 1").first();
+      const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM referrals WHERE referrer_uid = ?").bind(user.sub).first();
+      return json({ referralCode: created.referral_code, successfulReferrals: count.total || 0, playerReferralEnabled: user.sub === env.MAIN_ADMIN_UID || !!settings?.player_referral_enabled, bonusEnabled: !!settings?.bonus_enabled, bonusAmount: settings?.bonus_amount || 0, isMainAdmin: user.sub === env.MAIN_ADMIN_UID });
+    }
+    const settings = await env.DB.prepare("SELECT player_referral_enabled, bonus_enabled, bonus_amount FROM referral_settings WHERE id = 1").first();
+    const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM referrals WHERE referrer_uid = ?").bind(user.sub).first();
+    return json({ referralCode: code.referral_code, successfulReferrals: count.total, playerReferralEnabled: !!settings?.player_referral_enabled || user.sub === env.MAIN_ADMIN_UID, bonusEnabled: !!settings?.bonus_enabled, bonusAmount: settings?.bonus_amount || 0, isMainAdmin: user.sub === env.MAIN_ADMIN_UID });
+  }
+  if (request.method === "POST" && url.pathname === "/referrals/claim") {
+    const user = await authenticate(request, env);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
+    const code = typeof body.referralCode === "string" ? body.referralCode.trim().toUpperCase() : "";
+    if (!/^[A-HJ-NP-Z2-9]{8}$/.test(code)) return json({ error: "Enter a valid referral code" }, 400);
+    const settings = await env.DB.prepare("SELECT player_referral_enabled, bonus_enabled, bonus_amount FROM referral_settings WHERE id = 1").first();
+    const inviter = await env.DB.prepare("SELECT user_id FROM referral_profiles WHERE referral_code = ?").bind(code).first();
+    if (!inviter) return json({ error: "Referral code not found" }, 404);
+    if (inviter.user_id === user.sub) return json({ error: "You cannot use your own referral code" }, 400);
+    if (inviter.user_id !== env.MAIN_ADMIN_UID && !settings?.player_referral_enabled) return json({ error: "Player referrals are currently disabled" }, 403);
+    await env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(user.sub).run();
+    const prior = await env.DB.prepare("SELECT id FROM referrals WHERE referred_uid = ?").bind(user.sub).first();
+    if (prior) return json({ error: "This account has already used a referral code" }, 409);
+    if (user.email_verified !== true) return json({ error: "Verify your email address before claiming a referral" }, 403);
+    const bonus = settings?.bonus_enabled && inviter.user_id !== env.MAIN_ADMIN_UID ? Number(settings.bonus_amount) : 0;
+    const referralId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    let bonusTransactionId = null;
+    try {
+      if (bonus > 0) {
+        if (!env.MAIN_ADMIN_UID) return json({ error: "Main Admin is not configured" }, 503);
+        await env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(env.MAIN_ADMIN_UID).run();
+        bonusTransactionId = crypto.randomUUID();
+        await env.DB.batch([
+          env.DB.prepare("INSERT INTO referrals (id, referrer_uid, referred_uid, referral_code, status, bonus_amount, bonus_transaction_id, created_at) VALUES (?, ?, ?, ?, 'SUCCESS', ?, ?, ?)").bind(referralId, inviter.user_id, user.sub, code, bonus, bonusTransactionId, now),
+          env.DB.prepare("INSERT INTO wallet_transactions (id, idempotency_key, type, from_user_id, to_user_id, amount, created_by, created_at) VALUES (?, ?, 'REFERRAL_BONUS', ?, ?, ?, ?, ?)").bind(bonusTransactionId, "ref_bonus_" + referralId, env.MAIN_ADMIN_UID, inviter.user_id, bonus, env.MAIN_ADMIN_UID, now)
+        ]);
+      } else {
+        await env.DB.prepare("INSERT INTO referrals (id, referrer_uid, referred_uid, referral_code, status, bonus_amount, bonus_transaction_id, created_at) VALUES (?, ?, ?, ?, 'SUCCESS', 0, NULL, ?)").bind(referralId, inviter.user_id, user.sub, code, now).run();
+      }
+    } catch (error) {
+      const message = String(error && error.message || error);
+      if (message.includes("INSUFFICIENT_FUNDS")) return json({ error: "Referral recorded only when Main Admin has enough coins; ask Admin to check the bonus wallet" }, 409);
+      if (message.includes("UNIQUE")) return json({ error: "This account has already used a referral code" }, 409);
+      throw error;
+    }
+    return json({ ok: true, referralId, bonusAmount: bonus, bonusPaid: bonus > 0 });
+  }
+  if (request.method === "GET" && url.pathname === "/admin/referral-settings") {
+    const user = await authenticate(request, env);
+    if (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID) return json({ error: "Only the Main Admin can view referral settings" }, 403);
+    const settings = await env.DB.prepare("SELECT player_referral_enabled, bonus_enabled, bonus_amount FROM referral_settings WHERE id = 1").first();
+    const total = await env.DB.prepare("SELECT COUNT(*) AS total FROM referrals").first();
+    const history = await env.DB.prepare("SELECT id, referrer_uid, referred_uid, bonus_amount, bonus_transaction_id, created_at FROM referrals ORDER BY created_at DESC LIMIT 50").all();
+    return json({ playerReferralEnabled: !!settings?.player_referral_enabled, bonusEnabled: !!settings?.bonus_enabled, bonusAmount: settings?.bonus_amount || 0, totalSuccessfulReferrals: total.total, history: history.results || [] });
+  }
+  if (request.method === "POST" && url.pathname === "/admin/referral-settings") {
+    const user = await authenticate(request, env);
+    if (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID) return json({ error: "Only the Main Admin can change referral settings" }, 403);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
+    const playerEnabled = body.playerReferralEnabled === true ? 1 : body.playerReferralEnabled === false ? 0 : null;
+    const bonusEnabled = body.bonusEnabled === true ? 1 : body.bonusEnabled === false ? 0 : null;
+    const amount = Number(body.bonusAmount);
+    if (playerEnabled === null || bonusEnabled === null || !Number.isSafeInteger(amount) || amount < 0 || amount > 1000000 || (bonusEnabled && amount < 1)) return json({ error: "Provide both ON/OFF settings and a valid bonus amount" }, 400);
+    await env.DB.prepare("UPDATE referral_settings SET player_referral_enabled = ?, bonus_enabled = ?, bonus_amount = ?, updated_by = ?, updated_at = ? WHERE id = 1").bind(playerEnabled, bonusEnabled, amount, user.sub, new Date().toISOString()).run();
+    return json({ ok: true, playerReferralEnabled: !!playerEnabled, bonusEnabled: !!bonusEnabled, bonusAmount: amount });
   }
   if (request.method === "POST" && url.pathname === "/admin/transfer") {
     const user = await authenticate(request, env);

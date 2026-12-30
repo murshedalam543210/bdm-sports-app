@@ -5,7 +5,7 @@ import { auth, WALLET_API } from './firebase';
 
 const GOLD = '#E8B84B';
 const games = ['Ludo', 'Pool', 'Jhandi Munda', 'Aviator', '777', 'Jackpot', 'Bingo Dice', 'Wonder Blast Jackpot', 'Bingo Spark'];
-const tabs = ['Home', 'Games', 'Scores', 'Watch', 'Wallet'];
+const tabs = ['Home', 'Games', 'Scores', 'Watch', 'Wallet', 'Referral'];
 function Tile({ title, subtitle, onPress }) { return <Pressable onPress={onPress} style={styles.tile}><Text style={styles.tileTitle}>{title}</Text>{!!subtitle && <Text style={styles.muted}>{subtitle}</Text>}</Pressable>; }
 
 export default function App() {
@@ -20,7 +20,14 @@ export default function App() {
   const [transferUserId, setTransferUserId] = useState('');
   const [transferAmount, setTransferAmount] = useState('');
   const [seedBusy, setSeedBusy] = useState(false);
+  const [referral, setReferral] = useState(null);
+  const [referralAdmin, setReferralAdmin] = useState(null);
+  const [referralBonusAmount, setReferralBonusAmount] = useState('0');
+  const [referralPlayerEnabled, setReferralPlayerEnabled] = useState(false);
+  const [referralBonusEnabled, setReferralBonusEnabled] = useState(false);
+  const [referralCodeInput, setReferralCodeInput] = useState('');
   useEffect(() => onAuthStateChanged(auth, setUser), []);
+  useEffect(() => { if (user && WALLET_API) loadReferral(); else setReferral(null); }, [user]);
   useEffect(() => {
     let active = true;
     async function loadWallet() {
@@ -38,6 +45,51 @@ export default function App() {
     return () => { active = false; };
   }, [user]);
 
+  async function api(path, options = {}) {
+    const token = await user.getIdToken();
+    const response = await fetch(WALLET_API + path, { ...options, headers: { Authorization: 'Bearer ' + token, ...(options.headers || {}) } });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Request failed');
+    return data;
+  }
+  async function loadReferral() {
+    try {
+      const data = await api('/referrals');
+      setReferral(data);
+      if (data.isMainAdmin) {
+        const admin = await api('/admin/referral-settings');
+        setReferralAdmin(admin);
+        setReferralPlayerEnabled(admin.playerReferralEnabled);
+        setReferralBonusEnabled(admin.bonusEnabled);
+        setReferralBonusAmount(String(admin.bonusAmount));
+      }
+    } catch (e) { setMessage(e.message); }
+  }
+  async function saveReferralSettings() {
+    setBusy(true); setMessage('');
+    try {
+      const data = await api('/admin/referral-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ playerReferralEnabled: referralPlayerEnabled, bonusEnabled: referralBonusEnabled, bonusAmount: Number(referralBonusAmount) }) });
+      setMessage('Referral settings saved.');
+      await loadReferral();
+    } catch (e) { setMessage(e.message); }
+    finally { setBusy(false); }
+  }
+  async function claimReferral() {
+    setBusy(true); setMessage('');
+    try {
+      await api('/referrals/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ referralCode: referralCodeInput }) });
+      setReferralCodeInput('');
+      setMessage('Referral code successfully linked to your account.');
+      await loadReferral();
+    } catch (e) { setMessage(e.message); }
+    finally { setBusy(false); }
+  }
+  async function shareReferral() {
+    if (!referral?.referralCode) return;
+    const text = 'Join BDM Sports App! My referral ID: ' + referral.referralCode + '. Open BDM Sports App and enter this ID in Referral.';
+    try { await Linking.openURL('whatsapp://send?text=' + encodeURIComponent(text)); }
+    catch { await Linking.openURL('https://wa.me/?text=' + encodeURIComponent(text)); }
+  }
   async function initializeAdminWallet() {
     setSeedBusy(true); setMessage('');
     try {
@@ -103,6 +155,25 @@ export default function App() {
         {tab === 'Games' && <><Text style={styles.muted}>Game catalogue only; gameplay is not connected yet.</Text><View style={styles.grid}>{games.map(g => <Tile key={g} title={g} subtitle="Virtual coins only" onPress={() => setSelectedGame(g)} />)}</View>{!!selectedGame && <View style={styles.panel}><Text style={styles.tileTitle}>{selectedGame}</Text><Text style={styles.muted}>Gameplay is not available yet.</Text><Pressable onPress={() => setSelectedGame('')}><Text style={styles.gold}>Close</Text></Pressable></View>}</>}
         {tab === 'Scores' && <><View style={styles.panel}><Text style={styles.tileTitle}>Cricket Live Hub</Text><Text style={styles.muted}>Live score provider is not connected yet.</Text></View><View style={styles.panel}><Text style={styles.tileTitle}>Football Live Hub</Text><Text style={styles.muted}>Live score provider is not connected yet.</Text></View><Tile title="Cricbuzz" subtitle="Open official scores website" onPress={() => Linking.openURL('https://www.cricbuzz.com/')} /></>}
         {tab === 'Watch' && <View style={styles.panel}><Text style={styles.tileTitle}>Watch Hub</Text><Text style={styles.muted}>Only licensed or official broadcast links will be listed here.</Text></View>}
+        {tab === 'Referral' && <View style={styles.panel}>
+          <Text style={styles.tileTitle}>Your Referral</Text>
+          {referral ? <>
+            <Text style={styles.muted}>Your Referral ID</Text><Text style={styles.balance}>{referral.referralCode}</Text>
+            <Text style={styles.muted}>Successful referrals: {referral.successfulReferrals || 0}</Text>
+            {(referral.isMainAdmin || referral.playerReferralEnabled) ? <Pressable onPress={shareReferral} style={styles.action}><Text style={styles.actionText}>Share on WhatsApp</Text></Pressable> : <Text style={styles.muted}>Player referrals are currently disabled by Main Admin.</Text>}
+            {!referral.isMainAdmin && <><Text style={styles.section}>Have a referral ID?</Text><TextInput value={referralCodeInput} onChangeText={setReferralCodeInput} placeholder="Enter referral ID" placeholderTextColor="#888" autoCapitalize="characters" style={styles.field}/><Pressable disabled={busy || !referralCodeInput.trim()} onPress={claimReferral} style={styles.action}><Text style={styles.actionText}>Apply referral ID</Text></Pressable></>}
+            {referral.isMainAdmin && <><Text style={styles.section}>Main Admin Referral Controls</Text>
+              <Pressable onPress={() => setReferralPlayerEnabled(v => !v)} style={styles.action}><Text style={styles.actionText}>Player Referral: {referralPlayerEnabled ? 'ON' : 'OFF'}</Text></Pressable>
+              <Pressable onPress={() => setReferralBonusEnabled(v => !v)} style={styles.action}><Text style={styles.actionText}>Referral Bonus: {referralBonusEnabled ? 'ON' : 'OFF'}</Text></Pressable>
+              <TextInput value={referralBonusAmount} onChangeText={setReferralBonusAmount} placeholder="Bonus coins per referral" placeholderTextColor="#888" keyboardType="number-pad" style={styles.field}/>
+              <Pressable disabled={busy} onPress={saveReferralSettings} style={styles.action}><Text style={styles.actionText}>Save Referral Settings</Text></Pressable>
+              <Text style={styles.muted}>Total successful referrals: {referralAdmin?.totalSuccessfulReferrals ?? 0}</Text>
+              <Text style={styles.section}>Referral Bonus History</Text>
+              {(referralAdmin?.history || []).map(item => <Text key={item.id} style={styles.muted}>{item.referrer_uid} → {item.referred_uid} • {item.bonus_amount} coins • {item.created_at}</Text>)}
+            </>}
+          </> : <Text style={styles.muted}>Loading referral details…</Text>}
+          {!!message && <Text style={styles.error}>{message}</Text>}
+        </View>}
         {tab === 'Wallet' && <View style={styles.panel}><Text style={styles.tileTitle}>Virtual Wallet</Text>{wallet ? <><Text style={styles.balance}>{Number(wallet.balance).toLocaleString()} coins</Text><Text style={styles.muted}>Latest transactions</Text>{(wallet.transactions || []).map(tx => <Text key={tx.id} style={styles.muted}>{tx.type} • {tx.amount} • {tx.created_at}</Text>)}</> : <Text style={styles.muted}>Loading wallet…</Text>}{!!message && <Text style={styles.error}>{message}</Text>}{wallet?.isMainAdmin && <><Text style={styles.section}>Main Admin wallet setup</Text><Text style={styles.muted}>One-time initialization: 30,000 virtual coins. This action is permanently limited to one initialization.</Text><Pressable disabled={busy || seedBusy} onPress={initializeAdminWallet} style={styles.action}><Text style={styles.actionText}>{seedBusy ? 'Initializing…' : 'Initialize Main Admin Wallet (30,000)'}</Text></Pressable><Text style={styles.section}>Main Admin: transfer coins</Text><TextInput value={transferUserId} onChangeText={setTransferUserId} placeholder="Player Firebase UID" placeholderTextColor="#888" autoCapitalize="none" style={styles.field}/><TextInput value={transferAmount} onChangeText={setTransferAmount} placeholder="Whole coin amount" placeholderTextColor="#888" keyboardType="number-pad" style={styles.field}/><Pressable disabled={busy} onPress={transferCoins} style={styles.action}><Text style={styles.actionText}>Transfer virtual coins</Text></Pressable></>}<Text style={styles.notice}>Main Admin transfers only • No player-to-player transfers • No cash-out</Text></View>}
       </>}
     </ScrollView>
