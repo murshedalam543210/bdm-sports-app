@@ -34,3 +34,15 @@ BEGIN
   SET balance = balance + NEW.amount
   WHERE user_id = NEW.admin_uid;
 END;
+
+CREATE TRIGGER IF NOT EXISTS prevent_admin_wallet_credit_update
+BEFORE UPDATE ON admin_wallet_credits
+BEGIN
+  SELECT RAISE(ABORT, 'ADMIN_WALLET_CREDIT_IMMUTABLE');
+END;
+
+CREATE TRIGGER IF NOT EXISTS prevent_admin_wallet_credit_delete
+BEFORE DELETE ON admin_wallet_credits
+BEGIN
+  SELECT RAISE(ABORT, 'ADMIN_WALLET_CREDIT_IMMUTABLE');
+END;
