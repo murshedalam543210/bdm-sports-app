@@ -19,6 +19,7 @@ export default function App() {
   const [message, setMessage] = useState('');
   const [transferUserId, setTransferUserId] = useState('');
   const [transferAmount, setTransferAmount] = useState('');
+  const [adminCreditAmount, setAdminCreditAmount] = useState('');
   const [seedBusy, setSeedBusy] = useState(false);
   const [referral, setReferral] = useState(null);
   const [referralAdmin, setReferralAdmin] = useState(null);
@@ -109,6 +110,28 @@ export default function App() {
     finally { setSeedBusy(false); }
   }
 
+  async function creditAdminWallet() {
+    const amount = Number(adminCreditAmount);
+    if (!Number.isSafeInteger(amount) || amount < 1) { setMessage('Enter a valid positive whole coin amount.'); return; }
+    setBusy(true); setMessage('');
+    try {
+      const token = await user.getIdToken();
+      const idempotencyKey = 'admin_credit_' + Date.now() + '_' + Math.random().toString(36).slice(2, 12);
+      const response = await fetch(WALLET_API + '/admin/wallet/credit', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+        body: JSON.stringify({ amount })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Admin wallet increase failed');
+      setAdminCreditAmount('');
+      setMessage('Main Admin wallet increased by ' + Number(data.amount).toLocaleString() + ' coins. New balance: ' + Number(data.balance).toLocaleString() + '.');
+      const refreshed = await fetch(WALLET_API + '/wallet', { headers: { Authorization: 'Bearer ' + token } });
+      if (refreshed.ok) setWallet(await refreshed.json());
+    } catch (e) { setMessage(e.message); }
+    finally { setBusy(false); }
+  }
+
   async function transferCoins() {
     const amount = Number(transferAmount);
     if (!transferUserId.trim() || !Number.isSafeInteger(amount) || amount < 1) { setMessage('Enter a valid player UID and whole coin amount.'); return; }
@@ -174,7 +197,7 @@ export default function App() {
           </> : <Text style={styles.muted}>Loading referral details…</Text>}
           {!!message && <Text style={styles.error}>{message}</Text>}
         </View>}
-        {tab === 'Wallet' && <View style={styles.panel}><Text style={styles.tileTitle}>Virtual Wallet</Text>{wallet ? <><Text style={styles.balance}>{Number(wallet.balance).toLocaleString()} coins</Text><Text style={styles.muted}>Latest transactions</Text>{(wallet.transactions || []).map(tx => <Text key={tx.id} style={styles.muted}>{tx.type} • {tx.amount} • {tx.created_at}</Text>)}</> : <Text style={styles.muted}>Loading wallet…</Text>}{!!message && <Text style={styles.error}>{message}</Text>}{wallet?.isMainAdmin && <><Text style={styles.section}>Main Admin wallet setup</Text><Text style={styles.muted}>One-time initialization: 30,000 virtual coins. This action is permanently limited to one initialization.</Text><Pressable disabled={busy || seedBusy} onPress={initializeAdminWallet} style={styles.action}><Text style={styles.actionText}>{seedBusy ? 'Initializing…' : 'Initialize Main Admin Wallet (30,000)'}</Text></Pressable><Text style={styles.section}>Main Admin: transfer coins</Text><TextInput value={transferUserId} onChangeText={setTransferUserId} placeholder="Player Firebase UID" placeholderTextColor="#888" autoCapitalize="none" style={styles.field}/><TextInput value={transferAmount} onChangeText={setTransferAmount} placeholder="Whole coin amount" placeholderTextColor="#888" keyboardType="number-pad" style={styles.field}/><Pressable disabled={busy} onPress={transferCoins} style={styles.action}><Text style={styles.actionText}>Transfer virtual coins</Text></Pressable></>}<Text style={styles.notice}>Main Admin transfers only • No player-to-player transfers • No cash-out</Text></View>}
+        {tab === 'Wallet' && <View style={styles.panel}><Text style={styles.tileTitle}>Virtual Wallet</Text>{wallet ? <><Text style={styles.balance}>{Number(wallet.balance).toLocaleString()} coins</Text><Text style={styles.muted}>Latest transactions</Text>{(wallet.transactions || []).map(tx => <Text key={tx.id} style={styles.muted}>{tx.type} • {tx.amount} • {tx.created_at}</Text>)}</> : <Text style={styles.muted}>Loading wallet…</Text>}{!!message && <Text style={styles.error}>{message}</Text>}{wallet?.isMainAdmin && <><Text style={styles.section}>Main Admin wallet setup</Text><Text style={styles.muted}>One-time initialization: 30,000 virtual coins. This action is permanently limited to one initialization.</Text><Pressable disabled={busy || seedBusy} onPress={initializeAdminWallet} style={styles.action}><Text style={styles.actionText}>{seedBusy ? 'Initializing…' : 'Initialize Main Admin Wallet (30,000)'}</Text></Pressable><Text style={styles.section}>Increase Main Admin wallet</Text><Text style={styles.muted}>Main Admin only • No fixed amount cap in the app • Every credit is recorded by the backend.</Text><TextInput value={adminCreditAmount} onChangeText={setAdminCreditAmount} placeholder="Coins to add to own wallet" placeholderTextColor="#888" keyboardType="number-pad" style={styles.field}/><Pressable disabled={busy || !adminCreditAmount.trim()} onPress={creditAdminWallet} style={styles.action}><Text style={styles.actionText}>Add coins to my wallet</Text></Pressable><Text style={styles.section}>Main Admin: transfer coins</Text><TextInput value={transferUserId} onChangeText={setTransferUserId} placeholder="Player Firebase UID" placeholderTextColor="#888" autoCapitalize="none" style={styles.field}/><TextInput value={transferAmount} onChangeText={setTransferAmount} placeholder="Whole coin amount" placeholderTextColor="#888" keyboardType="number-pad" style={styles.field}/><Pressable disabled={busy} onPress={transferCoins} style={styles.action}><Text style={styles.actionText}>Transfer virtual coins</Text></Pressable></>}<Text style={styles.notice}>Main Admin transfers only • No player-to-player transfers • No cash-out</Text></View>}
       </>}
     </ScrollView>
     {!!user && <View style={styles.nav}>{tabs.map(t => <Pressable key={t} onPress={() => { setTab(t); setSelectedGame(''); }} style={styles.navItem}><Text style={[styles.navText, tab === t && styles.navActive]}>{t}</Text></Pressable>)}</View>}
