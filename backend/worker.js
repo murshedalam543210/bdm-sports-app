@@ -114,7 +114,8 @@ async function handle(request, env) {
     await env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(user.sub).run();
     const prior = await env.DB.prepare("SELECT id FROM referrals WHERE referred_uid = ?").bind(user.sub).first();
     if (prior) return json({ error: "This account has already used a referral code" }, 409);
-    const bonus = settings?.bonus_enabled ? Number(settings.bonus_amount) : 0;
+    if (user.email_verified !== true) return json({ error: "Verify your email address before claiming a referral" }, 403);
+    const bonus = settings?.bonus_enabled && inviter.user_id !== env.MAIN_ADMIN_UID ? Number(settings.bonus_amount) : 0;
     const referralId = crypto.randomUUID();
     const now = new Date().toISOString();
     let bonusTransactionId = null;
