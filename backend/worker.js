@@ -52,6 +52,34 @@ async function handle(request, env) {
     const tx = await env.DB.prepare("SELECT id, type, from_user_id, to_user_id, amount, created_at FROM wallet_transactions WHERE from_user_id = ? OR to_user_id = ? ORDER BY created_at DESC LIMIT 50").bind(user.sub, user.sub).all();
     return json({ balance: wallet.balance, transactions: tx.results || [], isMainAdmin: !!env.MAIN_ADMIN_UID && user.sub === env.MAIN_ADMIN_UID });
   }
+  if (request.method === "POST" && url.pathname === "/admin/initialize-wallet") {
+    const user = await authenticate(request, env);
+    if (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID) return json({ error: "Only the Main Admin can initialize this wallet" }, 403);
+    if (!env.ADMIN_WALLET_SEED_SECRET) return json({ error: "One-time wallet initialization is not configured" }, 503);
+    const suppliedSecret = request.headers.get("x-wallet-seed-secret") || "";
+    if (suppliedSecret.length !== env.ADMIN_WALLET_SEED_SECRET.length || suppliedSecret !== env.ADMIN_WALLET_SEED_SECRET) return json({ error: "Invalid initialization authorization" }, 403);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
+    const amount = Number(body.amount);
+    const requestId = typeof body.requestId === "string" ? body.requestId : "";
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000) return json({ error: "Amount must be a whole number between 1 and 100,000,000" }, 400);
+    if (!/^[A-Za-z0-9_-]{16,80}$/.test(requestId)) return json({ error: "A valid unique requestId is required" }, 400);
+    const existing = await env.DB.prepare("SELECT initialization_id, amount, applied_at FROM admin_wallet_initializations WHERE admin_uid = ?").bind(user.sub).first();
+    if (existing) {
+      if (existing.initialization_id === requestId && existing.amount === amount && existing.applied_at) return json({ ok: true, alreadyApplied: true, amount, appliedAt: existing.applied_at });
+      return json({ error: "Main Admin wallet has already been initialized; no additional coins were added" }, 409);
+    }
+    const now = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(user.sub),
+      env.DB.prepare("INSERT OR IGNORE INTO admin_wallet_initializations (admin_uid, initialization_id, amount, created_by, created_at, applied_at) VALUES (?, ?, ?, ?, ?, NULL)").bind(user.sub, requestId, amount, user.sub, now),
+      env.DB.prepare("UPDATE wallets SET balance = balance + ? WHERE user_id = ? AND EXISTS (SELECT 1 FROM admin_wallet_initializations WHERE admin_uid = ? AND initialization_id = ? AND amount = ? AND applied_at IS NULL)").bind(amount, user.sub, user.sub, requestId, amount),
+      env.DB.prepare("UPDATE admin_wallet_initializations SET applied_at = ? WHERE admin_uid = ? AND initialization_id = ? AND applied_at IS NULL").bind(now, user.sub, requestId)
+    ]);
+    const result = await env.DB.prepare("SELECT initialization_id, amount, applied_at FROM admin_wallet_initializations WHERE admin_uid = ?").bind(user.sub).first();
+    if (!result || result.initialization_id !== requestId || !result.applied_at) return json({ error: "Initialization was not applied; check the wallet audit record" }, 409);
+    return json({ ok: true, amount: result.amount, appliedAt: result.applied_at });
+  }
   if (request.method === "POST" && url.pathname === "/admin/transfer") {
     const user = await authenticate(request, env);
     if (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID) return json({ error: "Only the Main Admin can transfer coins" }, 403);
