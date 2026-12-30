@@ -3,6 +3,10 @@
 DROP TRIGGER IF EXISTS wallet_transfer_validate;
 DROP TRIGGER IF EXISTS wallet_transfer_apply;
 
+-- Remove legacy indexes before renaming the table so the new table can recreate them.
+DROP INDEX IF EXISTS idx_wallet_tx_from;
+DROP INDEX IF EXISTS idx_wallet_tx_to;
+
 ALTER TABLE wallet_transactions RENAME TO wallet_transactions_v1;
 
 CREATE TABLE wallet_transactions (
