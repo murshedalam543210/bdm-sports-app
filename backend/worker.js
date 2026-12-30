@@ -79,6 +79,32 @@ async function handle(request, env) {
     if (!result || result.initialization_id !== requestId || !result.applied_at) return json({ error: "Initialization was not applied; check the wallet audit record" }, 409);
     return json({ ok: true, amount: result.amount, appliedAt: result.applied_at });
   }
+  if (request.method === "POST" && url.pathname === "/admin/wallet/credit") {
+    const user = await authenticate(request, env);
+    if (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID) return json({ error: "Only the Main Admin can increase the admin wallet" }, 403);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
+    const amount = Number(body.amount);
+    const idempotencyKey = request.headers.get("idempotency-key") || "";
+    if (!Number.isSafeInteger(amount) || amount < 1) return json({ error: "Enter a positive whole coin amount within the supported integer range" }, 400);
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(idempotencyKey)) return json({ error: "A valid idempotency-key header is required" }, 400);
+    const previous = await env.DB.prepare("SELECT id, amount FROM admin_wallet_credits WHERE idempotency_key = ?").bind(idempotencyKey).first();
+    if (previous) {
+      if (previous.amount !== amount) return json({ error: "Idempotency key was already used for a different amount" }, 409);
+      const wallet = await env.DB.prepare("SELECT balance FROM wallets WHERE user_id = ?").bind(user.sub).first();
+      return json({ ok: true, transactionId: previous.id, amount, balance: wallet?.balance ?? 0, replayed: true });
+    }
+    await env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(user.sub).run();
+    const id = crypto.randomUUID();
+    try {
+      await env.DB.prepare("INSERT INTO admin_wallet_credits (id, idempotency_key, admin_uid, amount, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(id, idempotencyKey, user.sub, amount, user.sub, new Date().toISOString()).run();
+    } catch (error) {
+      return json({ error: "Admin wallet credit was rejected; no coins were added" }, 409);
+    }
+    const wallet = await env.DB.prepare("SELECT balance FROM wallets WHERE user_id = ?").bind(user.sub).first();
+    return json({ ok: true, transactionId: id, amount, balance: wallet.balance });
+  }
   if (request.method === "GET" && url.pathname === "/referrals") {
     const user = await authenticate(request, env);
     const code = await env.DB.prepare("SELECT referral_code FROM referral_profiles WHERE user_id = ?").bind(user.sub).first();
