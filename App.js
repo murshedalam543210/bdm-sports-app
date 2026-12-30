@@ -86,8 +86,7 @@ export default function App() {
   }
   async function shareReferral() {
     if (!referral?.referralCode) return;
-    const link = 'https://bdm-sports.app/join?ref=' + encodeURIComponent(referral.referralCode);
-    const text = 'Join BDM Sports App! My referral ID: ' + referral.referralCode + '\\n' + link;
+    const text = 'Join BDM Sports App! My referral ID: ' + referral.referralCode + '. Open BDM Sports App and enter this ID in Referral.';
     try { await Linking.openURL('whatsapp://send?text=' + encodeURIComponent(text)); }
     catch { await Linking.openURL('https://wa.me/?text=' + encodeURIComponent(text)); }
   }
