@@ -19,8 +19,15 @@ export default function App() {
   const [message, setMessage] = useState('');
   const [transferUserId, setTransferUserId] = useState('');
   const [transferAmount, setTransferAmount] = useState('');
-  const [seedBusy, setSeedBusy] = useState(false);\n  const [referral, setReferral] = useState(null);\n  const [referralAdmin, setReferralAdmin] = useState(null);\n  const [referralBonusAmount, setReferralBonusAmount] = useState('0');\n  const [referralPlayerEnabled, setReferralPlayerEnabled] = useState(false);\n  const [referralBonusEnabled, setReferralBonusEnabled] = useState(false);\n  const [referralCodeInput, setReferralCodeInput] = useState('');
-  useEffect(() => onAuthStateChanged(auth, setUser), []);\n  useEffect(() => { if (user && WALLET_API) loadReferral(); else setReferral(null); }, [user]);
+  const [seedBusy, setSeedBusy] = useState(false);
+  const [referral, setReferral] = useState(null);
+  const [referralAdmin, setReferralAdmin] = useState(null);
+  const [referralBonusAmount, setReferralBonusAmount] = useState('0');
+  const [referralPlayerEnabled, setReferralPlayerEnabled] = useState(false);
+  const [referralBonusEnabled, setReferralBonusEnabled] = useState(false);
+  const [referralCodeInput, setReferralCodeInput] = useState('');
+  useEffect(() => onAuthStateChanged(auth, setUser), []);
+  useEffect(() => { if (user && WALLET_API) loadReferral(); else setReferral(null); }, [user]);
   useEffect(() => {
     let active = true;
     async function loadWallet() {
