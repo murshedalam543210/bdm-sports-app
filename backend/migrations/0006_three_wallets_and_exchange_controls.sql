@@ -196,3 +196,18 @@ BEGIN
   WHERE id=substr(NEW.idempotency_key, instr(NEW.idempotency_key,'exchange_')+16)
     AND status='PENDING';
 END;
+
+-- Bridge the existing admin-transfer/referral ledger into the new typed GOLDEN wallet.
+-- The old wallet_transactions triggers continue to enforce Main Admin funding.
+CREATE TRIGGER IF NOT EXISTS mirror_legacy_wallet_transfer_to_golden
+AFTER INSERT ON wallet_transactions
+BEGIN
+  INSERT OR IGNORE INTO player_coin_wallets (user_id,wallet_type,balance)
+  VALUES (NEW.from_user_id,'GOLDEN',0);
+  INSERT OR IGNORE INTO player_coin_wallets (user_id,wallet_type,balance)
+  VALUES (NEW.to_user_id,'GOLDEN',0);
+  UPDATE player_coin_wallets SET balance=balance-NEW.amount
+  WHERE user_id=NEW.from_user_id AND wallet_type='GOLDEN';
+  UPDATE player_coin_wallets SET balance=balance+NEW.amount
+  WHERE user_id=NEW.to_user_id AND wallet_type='GOLDEN';
+END;
