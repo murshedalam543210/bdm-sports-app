@@ -9,8 +9,11 @@ class ThreeWalletMigrationTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.db.execute("PRAGMA foreign_keys=ON")
-        for migration in sorted(MIGRATIONS.glob("*.sql")):
+        migrations = sorted(MIGRATIONS.glob("*.sql"))
+        for migration in migrations[:-1]:
             self.db.executescript(migration.read_text())
+        self.db.execute("INSERT INTO wallets(user_id,balance) VALUES('legacy-player',321)")
+        self.db.executescript(migrations[-1].read_text())
 
     def tearDown(self):
         self.db.close()
@@ -36,9 +39,7 @@ class ThreeWalletMigrationTests(unittest.TestCase):
         )
 
     def test_existing_balance_is_migrated_to_golden(self):
-        self.db.execute("INSERT INTO wallets(user_id,balance) VALUES('player',321)")
-        # Migration already ran before fixture insert; migration copy itself is tested below
-        self.assertEqual(self.balance("player","GOLDEN"), 0)
+        self.assertEqual(self.balance("legacy-player","GOLDEN"), 321)
 
     def test_referral_wallet_cannot_be_used_for_game(self):
         self.wallet("player","REFERRAL",100)
@@ -60,6 +61,7 @@ class ThreeWalletMigrationTests(unittest.TestCase):
         self.assertEqual(self.balance("player","GOLDEN"),125)
 
     def test_admin_gift_credit_is_separate_from_golden(self):
+        self.wallet("admin","GOLDEN",100)
         self.wallet("player","GIFT",0)
         self.transaction("g4","ADMIN_TRANSFER","admin","GOLDEN","player","GIFT",70)
         self.assertEqual(self.balance("player","GIFT"),70)
