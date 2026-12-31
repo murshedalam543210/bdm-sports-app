@@ -109,5 +109,23 @@ class ThreeWalletMigrationTests(unittest.TestCase):
         self.assertEqual(self.balance("player","GOLDEN"),15)
         self.assertEqual(self.balance("admin","REFERRAL"),40)
 
+    def test_admin_can_fund_player_gift_from_admin_gift_wallet(self):
+        self.wallet("admin","GIFT",200)
+        self.wallet("admin","GOLDEN",900)
+        self.wallet("player","GIFT",0)
+        self.db.execute("UPDATE wallet_controls SET gift_enabled=1 WHERE id=1")
+        self.transaction("gift-source-1","ADMIN_TRANSFER","admin","GIFT","player","GIFT",75)
+        self.assertEqual(self.balance("admin","GIFT"),125)
+        self.assertEqual(self.balance("admin","GOLDEN"),900)
+        self.assertEqual(self.balance("player","GIFT"),75)
+
+    def test_referral_bonus_requires_referral_wallet_enabled(self):
+        self.wallet("admin","GOLDEN",500)
+        self.wallet("player","REFERRAL",0)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.transaction("referral-off-1","REFERRAL_BONUS","admin","GOLDEN","player","REFERRAL",25)
+        self.assertEqual(self.balance("admin","GOLDEN"),500)
+        self.assertEqual(self.balance("player","REFERRAL"),0)
+
 if __name__ == "__main__":
     unittest.main()
