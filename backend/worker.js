@@ -292,24 +292,26 @@ async function handle(request, env) {
     const target = typeof body.userId === "string" ? body.userId.trim() : "";
     const amount = Number(body.amount);
     if (body.walletType !== undefined && !["GOLDEN","GIFT"].includes(body.walletType)) return json({ error: "walletType must be GOLDEN or GIFT" }, 400);
+    if (body.sourceWalletType !== undefined && !["GOLDEN","GIFT"].includes(body.sourceWalletType)) return json({ error: "sourceWalletType must be GOLDEN or GIFT" }, 400);
     const walletType = body.walletType || "GOLDEN";
+    const sourceWalletType = body.sourceWalletType || "GOLDEN";
     const idempotencyKey = request.headers.get("idempotency-key") || "";
     if (!target || target === user.sub) return json({ error: "A different player userId is required" }, 400);
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000) return json({ error: "Amount must be a whole number between 1 and 100,000,000" }, 400);
     if (!/^[A-Za-z0-9_-]{8,128}$/.test(idempotencyKey)) return json({ error: "A valid idempotency-key header is required" }, 400);
     const previous = await env.DB.prepare("SELECT id,from_user_id,to_user_id,from_wallet_type,to_wallet_type,amount FROM coin_wallet_transactions WHERE idempotency_key=?").bind(idempotencyKey).first();
     if (previous) {
-      if (previous.from_user_id!==user.sub||previous.to_user_id!==target||previous.from_wallet_type!=="GOLDEN"||previous.to_wallet_type!==walletType||previous.amount!==amount) return json({error:"Idempotency key was already used for a different transfer"},409);
+      if (previous.from_user_id!==user.sub||previous.to_user_id!==target||previous.from_wallet_type!==sourceWalletType||previous.to_wallet_type!==walletType||previous.amount!==amount) return json({error:"Idempotency key was already used for a different transfer"},409);
       return json({ok:true,transactionId:previous.id,replayed:true});
     }
     await env.DB.batch(["GOLDEN","GIFT","REFERRAL"].map(type=>env.DB.prepare("INSERT OR IGNORE INTO player_coin_wallets (user_id,wallet_type,balance) VALUES (?,?,0)").bind(target,type)));
     const id=crypto.randomUUID(), now=new Date().toISOString();
     try {
-      await env.DB.prepare("INSERT INTO coin_wallet_transactions (id,idempotency_key,type,from_user_id,from_wallet_type,to_user_id,to_wallet_type,amount,created_by,created_at) VALUES (?,?,'ADMIN_TRANSFER',?,'GOLDEN',?,?,?, ?,?)")
-        .bind(id,idempotencyKey,user.sub,target,walletType,amount,user.sub,now).run();
+      await env.DB.prepare("INSERT INTO coin_wallet_transactions (id,idempotency_key,type,from_user_id,from_wallet_type,to_user_id,to_wallet_type,amount,created_by,created_at) VALUES (?,?,'ADMIN_TRANSFER',?,?,?,?,?, ?,?)")
+        .bind(id,idempotencyKey,user.sub,sourceWalletType,target,walletType,amount,user.sub,now).run();
     } catch(error) {
       const message=String(error?.message||error);
-      if(message.includes("INSUFFICIENT_FUNDS")) return json({error:"Main Admin Golden Wallet has insufficient coins"},409);
+      if(message.includes("INSUFFICIENT_FUNDS")) return json({error:"Main Admin "+sourceWalletType+" Wallet has insufficient coins"},409);
       if(message.includes("GIFT_WALLET_DISABLED")) return json({error:"Gift Wallet is disabled by Main Admin"},409);
       if(message.includes("GOLDEN_WALLET_DISABLED")) return json({error:"Golden Wallet is disabled by Main Admin"},409);
       return json({error:"Transfer was rejected; no coins were transferred"},409);
