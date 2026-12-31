@@ -63,6 +63,7 @@ class ThreeWalletMigrationTests(unittest.TestCase):
     def test_admin_gift_credit_is_separate_from_golden(self):
         self.wallet("admin","GOLDEN",100)
         self.wallet("player","GIFT",0)
+        self.db.execute("UPDATE wallet_controls SET gift_enabled=1 WHERE id=1")
         self.transaction("g4","ADMIN_TRANSFER","admin","GOLDEN","player","GIFT",70)
         self.assertEqual(self.balance("player","GIFT"),70)
         self.assertEqual(self.balance("player","GOLDEN"),0)
@@ -71,6 +72,8 @@ class ThreeWalletMigrationTests(unittest.TestCase):
         self.wallet("player","REFERRAL",80)
         self.wallet("admin","REFERRAL",0)
         self.wallet("admin","GOLDEN",100)
+        self.db.execute("INSERT OR IGNORE INTO wallets(user_id,balance) VALUES('admin',0)")
+        self.db.execute("INSERT OR IGNORE INTO wallets(user_id,balance) VALUES('player',0)")
         self.wallet("player","GOLDEN",0)
         self.db.execute("UPDATE wallet_controls SET referral_enabled=1 WHERE id=1")
         self.db.execute("UPDATE wallet_exchange_settings SET enabled=1,source_amount=40,target_wallet_type='GOLDEN',target_amount=15 WHERE source_wallet_type='REFERRAL'")
