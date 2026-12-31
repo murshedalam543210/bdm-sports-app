@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check required deployment configuration
+      - name: Check required Cloudflare configuration
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -43,11 +43,19 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --yes wrangler@4 d1 migrations apply bdm-sports-wallet --remote
 
-      - name: Deploy Worker with required runtime configuration
+      - name: Deploy Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4 deploy --keep-vars
+        run: npx --yes wrangler@4 deploy
+
+      - name: Configure Main Admin identity when supplied
+        if: ${{ secrets.MAIN_ADMIN_UID != '' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MAIN_ADMIN_UID: ${{ secrets.MAIN_ADMIN_UID }}
+        run: printf '%s' "$MAIN_ADMIN_UID" | npx --yes wrangler@4 secret put MAIN_ADMIN_UID
 
       - name: Verify production health endpoint
         run: |
@@ -57,4 +65,3 @@ jobs:
           echo "$response" | grep -q '"status":"online"'
           echo "$response" | grep -q '"databaseConfigured":true'
           echo "$response" | grep -q '"firebaseConfigured":true'
-          echo "$response" | grep -q '"adminConfigured":true'
