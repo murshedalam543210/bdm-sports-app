@@ -61,6 +61,7 @@ class ThreeWalletMigrationTests(unittest.TestCase):
         self.assertEqual(self.balance("player","GOLDEN"),125)
 
     def test_admin_gift_credit_is_separate_from_golden(self):
+        # Gift wallet must be enabled before the admin can credit it.
         self.wallet("admin","GOLDEN",100)
         self.wallet("player","GIFT",0)
         self.db.execute("UPDATE wallet_controls SET gift_enabled=1 WHERE id=1")
