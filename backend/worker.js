@@ -45,6 +45,38 @@ async function handle(request, env) {
     return json({ service: "BDM Sports wallet API", status: "online", stage: "wallet-api-ready", databaseConfigured: !!env.DB, firebaseConfigured: !!env.FIREBASE_PROJECT_ID, adminConfigured: !!env.MAIN_ADMIN_UID });
   }
   if (!env.DB) return json({ error: "Wallet database is not configured" }, 503);
+  if (request.method === "GET" && (url.pathname === "/wallet/statement" || url.pathname === "/admin/wallet/statement")) {
+    const user = await authenticate(request, env);
+    const adminView = url.pathname === "/admin/wallet/statement";
+    if (adminView && (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID)) return json({ error: "Only Main Admin can view all player statements" }, 403);
+    const params = url.searchParams;
+    const walletType = params.get("walletType") || "";
+    const playerId = params.get("playerId") || "";
+    const txType = params.get("type") || "";
+    const from = params.get("from") || "";
+    const to = params.get("to") || "";
+    const limit = Math.min(100, Math.max(1, Number(params.get("limit") || 50)));
+    const offset = Math.max(0, Number(params.get("offset") || 0));
+    if (walletType && !["GOLDEN","GIFT","REFERRAL"].includes(walletType)) return json({error:"Invalid walletType"},400);
+    if (txType && !["ADMIN_TRANSFER","REFERRAL_BONUS","EXCHANGE_DEPOSIT","EXCHANGE_PAYOUT","GAME_STAKE","GAME_WIN","ADMIN_CREDIT"].includes(txType)) return json({error:"Invalid transaction type"},400);
+    if (!Number.isSafeInteger(limit) || !Number.isSafeInteger(offset) || offset > 1000000) return json({error:"Invalid pagination"},400);
+    const where = [];
+    const binds = [];
+    if (adminView) {
+      if (playerId) { where.push("(from_user_id=? OR to_user_id=?)"); binds.push(playerId,playerId); }
+    } else {
+      where.push("(from_user_id=? OR to_user_id=?)"); binds.push(user.sub,user.sub);
+    }
+    if (walletType) { where.push("(from_wallet_type=? OR to_wallet_type=?)"); binds.push(walletType,walletType); }
+    if (txType) { where.push("type=?"); binds.push(txType); }
+    if (from) { where.push("created_at>=?"); binds.push(from); }
+    if (to) { where.push("created_at<=?"); binds.push(to); }
+    const clause = where.length ? " WHERE " + where.join(" AND ") : "";
+    const rows = await env.DB.prepare("SELECT id,type,from_user_id,from_wallet_type,to_user_id,to_wallet_type,amount,created_by,created_at FROM coin_wallet_transactions" + clause + " ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?").bind(...binds,limit,offset).all();
+    const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM coin_wallet_transactions" + clause).bind(...binds).first();
+    const totals = await env.DB.prepare("SELECT COALESCE(from_wallet_type,to_wallet_type) AS wallet_type, SUM(CASE WHEN " + (adminView ? "to_user_id=?" : "to_user_id=?") + " THEN amount ELSE 0 END) AS incoming, SUM(CASE WHEN from_user_id=? THEN amount ELSE 0 END) AS outgoing, COUNT(*) AS entries FROM coin_wallet_transactions" + clause + " GROUP BY COALESCE(from_wallet_type,to_wallet_type)").bind(user.sub,user.sub,...binds).all();
+    return json({items:rows.results||[],total:count?.total||0,limit,offset,totals:totals.results||[],scope:adminView?"ALL_PLAYERS":"OWN_ACCOUNT"});
+  }
   if (request.method === "GET" && url.pathname === "/wallet") {
     const user = await authenticate(request, env);
     await env.DB.batch(["GOLDEN","GIFT","REFERRAL"].map(type => env.DB.prepare("INSERT OR IGNORE INTO player_coin_wallets (user_id,wallet_type,balance) VALUES (?,?,0)").bind(user.sub,type)));
