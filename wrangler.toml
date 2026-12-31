@@ -9,3 +9,6 @@ binding = "DB"
 database_name = "bdm-sports-wallet"
 database_id = "4cb88979-a389-4e1f-ad15-51a76984f16b"
 migrations_dir = "backend/migrations"
+
+[vars]
+FIREBASE_PROJECT_ID = "bdm-sports"
