@@ -247,7 +247,9 @@ async function handle(request, env) {
         bonusTransactionId = crypto.randomUUID();
         await env.DB.batch([
           env.DB.prepare("INSERT INTO referrals (id, referrer_uid, referred_uid, referral_code, status, bonus_amount, bonus_transaction_id, created_at) VALUES (?, ?, ?, ?, 'SUCCESS', ?, ?, ?)").bind(referralId, inviter.user_id, user.sub, code, bonus, bonusTransactionId, now),
-          env.DB.prepare("INSERT INTO wallet_transactions (id, idempotency_key, type, from_user_id, to_user_id, amount, created_by, created_at) VALUES (?, ?, 'REFERRAL_BONUS', ?, ?, ?, ?, ?)").bind(bonusTransactionId, "ref_bonus_" + referralId, env.MAIN_ADMIN_UID, inviter.user_id, bonus, env.MAIN_ADMIN_UID, now)
+          env.DB.prepare("INSERT OR IGNORE INTO player_coin_wallets (user_id,wallet_type,balance) VALUES (?, 'REFERRAL', 0)").bind(inviter.user_id),
+          env.DB.prepare("INSERT OR IGNORE INTO player_coin_wallets (user_id,wallet_type,balance) VALUES (?, 'GOLDEN', 0)").bind(env.MAIN_ADMIN_UID),
+          env.DB.prepare("INSERT INTO coin_wallet_transactions (id,idempotency_key,type,from_user_id,from_wallet_type,to_user_id,to_wallet_type,amount,created_by,created_at) VALUES (?, ?, 'REFERRAL_BONUS', ?, 'GOLDEN', ?, 'REFERRAL', ?, ?, ?)").bind(bonusTransactionId, "ref_bonus_" + referralId, env.MAIN_ADMIN_UID, inviter.user_id, bonus, env.MAIN_ADMIN_UID, now)
         ]);
       } else {
         await env.DB.prepare("INSERT INTO referrals (id, referrer_uid, referred_uid, referral_code, status, bonus_amount, bonus_transaction_id, created_at) VALUES (?, ?, ?, ?, 'SUCCESS', 0, NULL, ?)").bind(referralId, inviter.user_id, user.sub, code, now).run();
