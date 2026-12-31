@@ -47,14 +47,102 @@ async function handle(request, env) {
   if (!env.DB) return json({ error: "Wallet database is not configured" }, 503);
   if (request.method === "GET" && url.pathname === "/wallet") {
     const user = await authenticate(request, env);
-    await env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(user.sub).run();
-    const wallet = await env.DB.prepare("SELECT balance FROM wallets WHERE user_id = ?").bind(user.sub).first();
-    const tx = await env.DB.prepare("SELECT id, type, from_user_id, to_user_id, amount, created_at FROM wallet_transactions WHERE from_user_id = ? OR to_user_id = ? ORDER BY created_at DESC LIMIT 50").bind(user.sub, user.sub).all();
+    await env.DB.batch(["GOLDEN","GIFT","REFERRAL"].map(type => env.DB.prepare("INSERT OR IGNORE INTO player_coin_wallets (user_id,wallet_type,balance) VALUES (?,?,0)").bind(user.sub,type)));
+    const rows = await env.DB.prepare("SELECT wallet_type,balance FROM player_coin_wallets WHERE user_id = ?").bind(user.sub).all();
+    const controls = await env.DB.prepare("SELECT golden_enabled,gift_enabled,referral_enabled,gift_game_enabled FROM wallet_controls WHERE id=1").first();
+    const tx = await env.DB.prepare("SELECT id,type,from_user_id,from_wallet_type,to_user_id,to_wallet_type,amount,created_at FROM coin_wallet_transactions WHERE from_user_id=? OR to_user_id=? ORDER BY created_at DESC LIMIT 50").bind(user.sub,user.sub).all();
     const isMainAdmin = !!env.MAIN_ADMIN_UID && user.sub === env.MAIN_ADMIN_UID;
-    const adminCredits = isMainAdmin
-      ? await env.DB.prepare("SELECT id, amount, created_at FROM admin_wallet_credits WHERE admin_uid = ? ORDER BY created_at DESC LIMIT 50").bind(user.sub).all()
-      : { results: [] };
-    return json({ balance: wallet.balance, transactions: tx.results || [], adminCredits: adminCredits.results || [], isMainAdmin });
+    const adminCredits = isMainAdmin ? await env.DB.prepare("SELECT id,amount,created_at FROM admin_wallet_credits WHERE admin_uid=? ORDER BY created_at DESC LIMIT 50").bind(user.sub).all() : {results:[]};
+    const balances = Object.fromEntries((rows.results||[]).map(row => [row.wallet_type,row.balance]));
+    return json({balance:balances.GOLDEN||0,balances,controls:{goldenEnabled:!!controls?.golden_enabled,giftEnabled:!!controls?.gift_enabled,referralEnabled:!!controls?.referral_enabled,giftGameEnabled:!!controls?.gift_game_enabled},transactions:tx.results||[],adminCredits:adminCredits.results||[],isMainAdmin});
+  }
+  if (request.method === "GET" && url.pathname === "/admin/wallet-controls") {
+    const user=await authenticate(request,env);
+    if(user.sub!==env.MAIN_ADMIN_UID) return json({error:"Only Main Admin can view wallet controls"},403);
+    const c=await env.DB.prepare("SELECT golden_enabled,gift_enabled,referral_enabled,gift_game_enabled FROM wallet_controls WHERE id=1").first();
+    const exchanges=await env.DB.prepare("SELECT source_wallet_type,enabled,source_amount,target_wallet_type,target_amount FROM wallet_exchange_settings ORDER BY source_wallet_type").all();
+    return json({controls:{goldenEnabled:!!c.golden_enabled,giftEnabled:!!c.gift_enabled,referralEnabled:!!c.referral_enabled,giftGameEnabled:!!c.gift_game_enabled},exchanges:exchanges.results||[]});
+  }
+  if (request.method === "POST" && url.pathname === "/admin/wallet-controls") {
+    const user=await authenticate(request,env);
+    if(user.sub!==env.MAIN_ADMIN_UID) return json({error:"Only Main Admin can change wallet controls"},403);
+    let b; try{b=await request.json();}catch{return json({error:"Invalid JSON body"},400);}
+    for(const k of ["goldenEnabled","giftEnabled","referralEnabled","giftGameEnabled"]) if(typeof b[k]!=="boolean") return json({error:"All four wallet switches must be boolean"},400);
+    const before=await env.DB.prepare("SELECT golden_enabled,gift_enabled,referral_enabled,gift_game_enabled FROM wallet_controls WHERE id=1").first();
+    const now=new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE wallet_controls SET golden_enabled=?,gift_enabled=?,referral_enabled=?,gift_game_enabled=?,updated_by=?,updated_at=? WHERE id=1").bind(+b.goldenEnabled,+b.giftEnabled,+b.referralEnabled,+b.giftGameEnabled,user.sub,now),
+      env.DB.prepare("INSERT INTO wallet_control_audit (id,actor_uid,action,before_state,after_state,created_at) VALUES (?,?,?,?,?,?)").bind(crypto.randomUUID(),user.sub,"WALLET_SWITCHES",JSON.stringify(before),JSON.stringify(b),now)
+    ]);
+    return json({ok:true,controls:b});
+  }
+  if (request.method === "POST" && url.pathname === "/admin/wallet-exchange-settings") {
+    const user=await authenticate(request,env);
+    if(user.sub!==env.MAIN_ADMIN_UID) return json({error:"Only Main Admin can change exchange rates"},403);
+    let b; try{b=await request.json();}catch{return json({error:"Invalid JSON body"},400);}
+    if(!["GIFT","REFERRAL"].includes(b.sourceWalletType)||typeof b.enabled!=="boolean"||!["GOLDEN","GIFT"].includes(b.targetWalletType)||!Number.isSafeInteger(Number(b.sourceAmount))||Number(b.sourceAmount)<1||!Number.isSafeInteger(Number(b.targetAmount))||Number(b.targetAmount)<1) return json({error:"Invalid exchange settings"},400);
+    if(b.sourceWalletType==="GIFT"&&b.targetWalletType==="GIFT") return json({error:"Gift Coins cannot be exchanged back into Gift Coins"},400);
+    const now=new Date().toISOString();
+    await env.DB.prepare("UPDATE wallet_exchange_settings SET enabled=?,source_amount=?,target_wallet_type=?,target_amount=?,updated_by=?,updated_at=? WHERE source_wallet_type=?").bind(+b.enabled,Number(b.sourceAmount),b.targetWalletType,Number(b.targetAmount),user.sub,now,b.sourceWalletType).run();
+    return json({ok:true});
+  }
+  if (request.method === "POST" && url.pathname === "/wallet/exchange-requests") {
+    const user=await authenticate(request,env);
+    let b; try{b=await request.json();}catch{return json({error:"Invalid JSON body"},400);}
+    const source=b.sourceWalletType, amount=Number(b.amount), key=request.headers.get("idempotency-key")||"";
+    if(!["GIFT","REFERRAL"].includes(source)||!Number.isSafeInteger(amount)||amount<1||!/^[A-Za-z0-9_-]{8,128}$/.test(key)) return json({error:"Provide a valid wallet type, whole amount and idempotency key"},400);
+    const prior=await env.DB.prepare("SELECT id,status FROM wallet_exchange_requests WHERE idempotency_key=?").bind(key).first();
+    if(prior) return json({ok:true,requestId:prior.id,status:prior.status,replayed:true});
+    const c=await env.DB.prepare("SELECT golden_enabled,gift_enabled,referral_enabled FROM wallet_controls WHERE id=1").first();
+    const setting=await env.DB.prepare("SELECT enabled,source_amount,target_wallet_type,target_amount FROM wallet_exchange_settings WHERE source_wallet_type=?").bind(source).first();
+    if(source==="GIFT"&&!c.gift_enabled||source==="REFERRAL"&&!c.referral_enabled) return json({error:"This wallet is currently disabled"},409);
+    if(!setting?.enabled) return json({error:"Exchange is currently disabled by Main Admin"},409);
+    const target=setting.target_wallet_type;
+    if(target==="GOLDEN"&&!c.golden_enabled||target==="GIFT"&&!c.gift_enabled) return json({error:"The selected receiving wallet is disabled"},409);
+    if(amount%setting.source_amount!==0) return json({error:"Amount must match a whole multiple of the current exchange unit"},400);
+    const targetAmount=amount/setting.source_amount*setting.target_amount;
+    if(!Number.isSafeInteger(targetAmount)||targetAmount<1) return json({error:"Exchange amount is out of range"},400);
+    await env.DB.batch(["GOLDEN","GIFT","REFERRAL"].map(type=>env.DB.prepare("INSERT OR IGNORE INTO player_coin_wallets (user_id,wallet_type,balance) VALUES (?,?,0)").bind(user.sub,type)));
+    await env.DB.batch(["GOLDEN","GIFT","REFERRAL"].map(type=>env.DB.prepare("INSERT OR IGNORE INTO player_coin_wallets (user_id,wallet_type,balance) VALUES (?,?,0)").bind(env.MAIN_ADMIN_UID,type)));
+    const id=crypto.randomUUID(), depositId=crypto.randomUUID(), now=new Date().toISOString();
+    try {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO coin_wallet_transactions (id,idempotency_key,type,from_user_id,from_wallet_type,to_user_id,to_wallet_type,amount,created_by,created_at) VALUES (?,?, 'EXCHANGE_DEPOSIT',?,?,?,?,?,?,?)").bind(depositId,"exchange_deposit_"+id,""+user.sub,source,env.MAIN_ADMIN_UID,source,amount,user.sub,now),
+        env.DB.prepare("INSERT INTO wallet_exchange_requests (id,idempotency_key,user_id,source_wallet_type,source_amount,target_wallet_type,target_amount,status,deposit_transaction_id,created_at) VALUES (?,?,?,?,?,?,?,'PENDING',?,?)").bind(id,key,user.sub,source,amount,target,targetAmount,depositId,now)
+      ]);
+    } catch(e){const m=String(e?.message||e);return json({error:m.includes("INSUFFICIENT_FUNDS")?"Not enough coins in this wallet":"Exchange request rejected"},409);}
+    return json({ok:true,requestId:id,status:"PENDING",sourceAmount:amount,targetWalletType:target,targetAmount},201);
+  }
+  if (request.method === "GET" && url.pathname === "/admin/wallet/exchange-requests") {
+    const user=await authenticate(request,env);
+    if(user.sub!==env.MAIN_ADMIN_UID) return json({error:"Only Main Admin can review exchange requests"},403);
+    const rows=await env.DB.prepare("SELECT id,user_id,source_wallet_type,source_amount,target_wallet_type,target_amount,status,created_at FROM wallet_exchange_requests ORDER BY created_at DESC LIMIT 100").all();
+    return json({items:rows.results||[]});
+  }
+  if (url.pathname.startsWith("/admin/wallet/exchange-requests/") && url.pathname.endsWith("/review") && request.method==="POST") {
+    const user=await authenticate(request,env);
+    if(user.sub!==env.MAIN_ADMIN_UID) return json({error:"Only Main Admin can review exchange requests"},403);
+    const id=decodeURIComponent(url.pathname.slice("/admin/wallet/exchange-requests/".length,-"/review".length));
+    let b;try{b=await request.json();}catch{return json({error:"Invalid JSON body"},400);}
+    if(!["APPROVE","REJECT"].includes(b.decision)) return json({error:"Decision must be APPROVE or REJECT"},400);
+    const r=await env.DB.prepare("SELECT * FROM wallet_exchange_requests WHERE id=?").bind(id).first();
+    if(!r)return json({error:"Request not found"},404);
+    if(r.status!=="PENDING")return json({error:"Request has already been reviewed"},409);
+    const c=await env.DB.prepare("SELECT golden_enabled,gift_enabled,referral_enabled FROM wallet_controls WHERE id=1").first();
+    if(r.source_wallet_type==="REFERRAL"&&!c.referral_enabled||r.source_wallet_type==="GIFT"&&!c.gift_enabled) return json({error:"Source wallet is disabled"},409);
+    if(b.decision==="APPROVE"&&(r.target_wallet_type==="GOLDEN"&&!c.golden_enabled||r.target_wallet_type==="GIFT"&&!c.gift_enabled)) return json({error:"Receiving wallet is disabled"},409);
+    const now=new Date().toISOString(), payoutId=crypto.randomUUID(), refundId=crypto.randomUUID();
+    try{
+      const statements=b.decision==="APPROVE"?[
+        env.DB.prepare("INSERT INTO coin_wallet_transactions (id,idempotency_key,type,from_user_id,from_wallet_type,to_user_id,to_wallet_type,amount,created_by,created_at) VALUES (?,?, 'EXCHANGE_PAYOUT',?,?,?,?,?,?,?)").bind(payoutId,"exchange_payout_"+id,env.MAIN_ADMIN_UID,r.target_wallet_type,r.user_id,r.target_wallet_type,r.target_amount,user.sub,now),
+        env.DB.prepare("UPDATE wallet_exchange_requests SET status='APPROVED',payout_transaction_id=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='PENDING'").bind(payoutId,user.sub,now,id)
+      ]:[
+        env.DB.prepare("INSERT INTO coin_wallet_transactions (id,idempotency_key,type,from_user_id,from_wallet_type,to_user_id,to_wallet_type,amount,created_by,created_at) VALUES (?,?, 'EXCHANGE_PAYOUT',?,?,?,?,?,?,?)").bind(refundId,"exchange_refund_"+id,env.MAIN_ADMIN_UID,r.source_wallet_type,r.user_id,r.source_wallet_type,r.source_amount,user.sub,now),
+        env.DB.prepare("UPDATE wallet_exchange_requests SET status='REJECTED',payout_transaction_id=?,reviewed_by=?,reviewed_at=? WHERE id=? AND status='PENDING'").bind(refundId,user.sub,now,id)
+      ];
+      await env.DB.batch(statements);
+    }catch(e){return json({error:String(e?.message||e).includes("INSUFFICIENT_FUNDS")?"Admin wallet does not have enough coins for this payout":"Exchange review failed; no payout was made"},409);}
+    return json({ok:true,status:b.decision==="APPROVE"?"APPROVED":"REJECTED"});
   }
   if (request.method === "POST" && url.pathname === "/admin/initialize-wallet") {
     const user = await authenticate(request, env);
