@@ -50,12 +50,17 @@ jobs:
         run: npx --yes wrangler@4 deploy
 
       - name: Configure Main Admin identity when supplied
-        if: ${{ secrets.MAIN_ADMIN_UID != '' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MAIN_ADMIN_UID: ${{ secrets.MAIN_ADMIN_UID }}
-        run: printf '%s' "$MAIN_ADMIN_UID" | npx --yes wrangler@4 secret put MAIN_ADMIN_UID
+        run: |
+          set -euo pipefail
+          if [ -n "${MAIN_ADMIN_UID:-}" ]; then
+            printf '%s' "$MAIN_ADMIN_UID" | npx --yes wrangler@4 secret put MAIN_ADMIN_UID
+          else
+            echo "MAIN_ADMIN_UID is not configured yet; admin endpoints will remain unavailable."
+          fi
 
       - name: Verify production health endpoint
         run: |
