@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS admin_wallet_credits (
   amount INTEGER NOT NULL CHECK (typeof(amount) = 'integer' AND amount > 0),
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  CHECK (created_by = admin_uid),
   CHECK (created_by = admin_uid)
 );
 
