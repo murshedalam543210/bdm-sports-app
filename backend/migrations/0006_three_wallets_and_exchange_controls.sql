@@ -147,3 +147,52 @@ CREATE TABLE IF NOT EXISTS wallet_control_audit (
   after_state TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+-- Keep legacy Main Admin self-credit actions reflected in the new GOLDEN ledger.
+CREATE TRIGGER IF NOT EXISTS mirror_admin_wallet_credit_to_golden
+AFTER INSERT ON admin_wallet_credits
+BEGIN
+  INSERT OR IGNORE INTO player_coin_wallets (user_id,wallet_type,balance)
+  VALUES (NEW.admin_uid,'GOLDEN',0);
+  UPDATE player_coin_wallets SET balance=balance+NEW.amount
+  WHERE user_id=NEW.admin_uid AND wallet_type='GOLDEN';
+END;
+
+-- Exchange payout/refund rows can only be inserted once for a still-pending request.
+-- The trigger performs the state transition in the same D1 transaction as the coin transfer.
+CREATE TRIGGER IF NOT EXISTS validate_exchange_payout_request
+BEFORE INSERT ON coin_wallet_transactions
+WHEN NEW.type='EXCHANGE_PAYOUT'
+BEGIN
+  SELECT CASE
+    WHEN NOT EXISTS (
+      SELECT 1 FROM wallet_exchange_requests r
+      WHERE r.status='PENDING'
+        AND ((NEW.idempotency_key='exchange_payout_'||r.id
+          AND NEW.from_user_id=(SELECT user_id FROM wallets WHERE user_id=NEW.from_user_id)
+          AND NEW.from_user_id IS NOT NULL
+          AND NEW.from_wallet_type=r.target_wallet_type
+          AND NEW.to_user_id=r.user_id
+          AND NEW.to_wallet_type=r.target_wallet_type
+          AND NEW.amount=r.target_amount)
+        OR (NEW.idempotency_key='exchange_refund_'||r.id
+          AND NEW.from_wallet_type=r.source_wallet_type
+          AND NEW.to_user_id=r.user_id
+          AND NEW.to_wallet_type=r.source_wallet_type
+          AND NEW.amount=r.source_amount))
+    ) THEN RAISE(ABORT,'EXCHANGE_REQUEST_NOT_PENDING_OR_MISMATCHED')
+  END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS apply_exchange_payout_request
+AFTER INSERT ON coin_wallet_transactions
+WHEN NEW.type='EXCHANGE_PAYOUT'
+BEGIN
+  UPDATE wallet_exchange_requests
+  SET status=CASE WHEN NEW.idempotency_key LIKE 'exchange_payout_%' THEN 'APPROVED' ELSE 'REJECTED' END,
+      payout_transaction_id=NEW.id,
+      reviewed_by=NEW.created_by,
+      reviewed_at=NEW.created_at
+  WHERE id=substr(NEW.idempotency_key, instr(NEW.idempotency_key,'exchange_')+16)
+    AND status='PENDING';
+END;
