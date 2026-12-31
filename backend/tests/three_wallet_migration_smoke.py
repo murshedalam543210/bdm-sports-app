@@ -64,6 +64,7 @@ class ThreeWalletMigrationTests(unittest.TestCase):
         # Gift wallet must be enabled before the admin can credit it.
         self.wallet("admin","GOLDEN",100)
         self.wallet("player","GIFT",0)
+        self.wallet("player","GOLDEN",0)
         self.db.execute("UPDATE wallet_controls SET gift_enabled=1 WHERE id=1")
         self.transaction("g4","ADMIN_TRANSFER","admin","GOLDEN","player","GIFT",70)
         self.assertEqual(self.balance("player","GIFT"),70)
