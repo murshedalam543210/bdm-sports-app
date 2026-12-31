@@ -14,7 +14,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Test wallet and live broadcast migrations
-        run: python backend/tests/live_broadcast_migration_smoke.py
+        run: python backend/tests/live_broadcast_migration_smoke.py && python backend/tests/three_wallet_migration_smoke.py
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
