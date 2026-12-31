@@ -70,6 +70,24 @@ class ThreeWalletMigrationTests(unittest.TestCase):
         self.assertEqual(self.balance("player","GIFT"),70)
         self.assertEqual(self.balance("player","GOLDEN"),0)
 
+    def test_rejected_exchange_refunds_source_and_marks_request_rejected(self):
+        self.wallet("player","GIFT",60)
+        self.wallet("admin","GIFT",0)
+        self.wallet("admin","GOLDEN",0)
+        self.db.execute("INSERT OR IGNORE INTO wallets(user_id,balance) VALUES('admin',0)")
+        self.db.execute("INSERT OR IGNORE INTO wallets(user_id,balance) VALUES('player',0)")
+        self.wallet("player","GOLDEN",0)
+        self.db.execute("UPDATE wallet_controls SET gift_enabled=1 WHERE id=1")
+        self.transaction("dep-reject-1","EXCHANGE_DEPOSIT","player","GIFT","admin","GIFT",20,"player")
+        self.db.execute("""INSERT INTO wallet_exchange_requests
+            (id,idempotency_key,user_id,source_wallet_type,source_amount,target_wallet_type,target_amount,status,deposit_transaction_id,created_at)
+            VALUES('req-reject-1','key-reject-1','player','GIFT',20,'GOLDEN',10,'PENDING','dep-reject-1','now')""")
+        self.transaction("exchange_refund_req-reject-1","EXCHANGE_PAYOUT","admin","GIFT","player","GIFT",20,"admin")
+        row=self.db.execute("SELECT status,payout_transaction_id FROM wallet_exchange_requests WHERE id='req-reject-1'").fetchone()
+        self.assertEqual(row,("REJECTED","exchange_refund_req-reject-1"))
+        self.assertEqual(self.balance("player","GIFT"),60)
+        self.assertEqual(self.balance("admin","GIFT"),0)
+
     def test_exchange_request_deposits_source_and_admin_payout_is_typed(self):
         self.wallet("player","REFERRAL",80)
         self.wallet("admin","REFERRAL",0)
