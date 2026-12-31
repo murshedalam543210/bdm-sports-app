@@ -169,7 +169,6 @@ BEGIN
       SELECT 1 FROM wallet_exchange_requests r
       WHERE r.status='PENDING'
         AND ((NEW.idempotency_key='exchange_payout_'||r.id
-          AND NEW.from_user_id=(SELECT user_id FROM wallets WHERE user_id=NEW.from_user_id)
           AND NEW.from_user_id IS NOT NULL
           AND NEW.from_wallet_type=r.target_wallet_type
           AND NEW.to_user_id=r.user_id
