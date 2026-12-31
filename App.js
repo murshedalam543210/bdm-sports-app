@@ -154,7 +154,32 @@ export default function App() {
         {tab === 'Home' && <><View style={styles.hero}><Text style={styles.heroEyebrow}>YOUR DAILY SPORTS HUB</Text><Text style={styles.heroTitle}>Play smart. Follow every match.</Text><Text style={styles.muted}>Scores, games and community in one place.</Text></View><Text style={styles.section}>Explore</Text><View style={styles.grid}><Tile title="Gaming Lounge" subtitle="9 games" onPress={() => setTab('Games')} /><Tile title="Live Scores" subtitle="Cricket & Football" onPress={() => setTab('Scores')} /><Tile title="Watch Hub" subtitle="Official links only" onPress={() => setTab('Watch')} /><Tile title="Virtual Wallet" subtitle="Coin activity" onPress={() => setTab('Wallet')} /></View><Text style={styles.notice}>Virtual coins only • No real money • No cash-out</Text></>}
         {tab === 'Games' && <><Text style={styles.muted}>Game catalogue only; gameplay is not connected yet.</Text><View style={styles.grid}>{games.map(g => <Tile key={g} title={g} subtitle="Virtual coins only" onPress={() => setSelectedGame(g)} />)}</View>{!!selectedGame && <View style={styles.panel}><Text style={styles.tileTitle}>{selectedGame}</Text><Text style={styles.muted}>Gameplay is not available yet.</Text><Pressable onPress={() => setSelectedGame('')}><Text style={styles.gold}>Close</Text></Pressable></View>}</>}
         {tab === 'Scores' && <><View style={styles.panel}><Text style={styles.tileTitle}>Cricket Live Hub</Text><Text style={styles.muted}>Live score provider is not connected yet.</Text></View><View style={styles.panel}><Text style={styles.tileTitle}>Football Live Hub</Text><Text style={styles.muted}>Live score provider is not connected yet.</Text></View><Tile title="Cricbuzz" subtitle="Open official scores website" onPress={() => Linking.openURL('https://www.cricbuzz.com/')} /></>}
-        {tab === 'Watch' && <View style={styles.panel}><Text style={styles.tileTitle}>Watch Hub</Text><Text style={styles.muted}>Only licensed or official broadcast links will be listed here.</Text></View>}
+        {tab === 'Watch' && <View>
+          <View style={styles.hero}>
+            <Text style={styles.heroEyebrow}>BDM SPORTS • OFFICIAL WATCH HUB</Text>
+            <Text style={styles.heroTitle}>Live Sports, the right way.</Text>
+            <Text style={styles.muted}>Find official broadcasters for cricket and football. Playback, subscriptions and regional availability are controlled by each broadcaster.</Text>
+          </View>
+          <View style={styles.panel}>
+            <Text style={styles.tileTitle}>🏏 Cricket</Text>
+            <Text style={styles.muted}>Official destinations for live matches, highlights and schedules.</Text>
+            <Pressable style={styles.action} onPress={() => Linking.openURL('https://www.tsports.com/')}><Text style={styles.actionText}>T Sports • Official website</Text></Pressable>
+            <Pressable style={styles.action} onPress={() => Linking.openURL('https://www.youtube.com/@gtvhdbd')}><Text style={styles.actionText}>GTV • Verified YouTube channel</Text></Pressable>
+            <Pressable style={styles.action} onPress={() => Linking.openURL('https://www.hotstar.com/in')}><Text style={styles.actionText}>Star Sports digital partner • JioHotstar (India)</Text></Pressable>
+            <Text style={styles.muted}>JioHotstar availability depends on country, event rights and subscription. T Sports may also require a paid account for live streams.</Text>
+          </View>
+          <View style={styles.panel}>
+            <Text style={styles.tileTitle}>⚽ Football</Text>
+            <Text style={styles.muted}>Choose an official broadcaster for the specific league or match. Rights vary by tournament and country.</Text>
+            <Pressable style={styles.action} onPress={() => Linking.openURL('https://www.tsports.com/')}><Text style={styles.actionText}>Check T Sports official coverage</Text></Pressable>
+            <Pressable style={styles.action} onPress={() => Linking.openURL('https://www.hotstar.com/in')}><Text style={styles.actionText}>Check JioHotstar official coverage</Text></Pressable>
+          </View>
+          <View style={styles.panel}>
+            <Text style={styles.tileTitle}>More channels coming</Text>
+            <Text style={styles.muted}>G Sports and Star Max are not activated yet. Their official streaming destinations and permission must be verified first.</Text>
+          </View>
+          <Text style={styles.notice}>BDM Sports does not host, record or rebroadcast third-party TV channels. Only broadcaster-authorized streams and official links are listed. Data charges and broadcaster subscriptions may apply.</Text>
+        </View>}
         {tab === 'Referral' && <View style={styles.panel}>
           <Text style={styles.tileTitle}>Your Referral</Text>
           {referral ? <>
