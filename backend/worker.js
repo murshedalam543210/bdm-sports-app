@@ -285,30 +285,32 @@ async function handle(request, env) {
   if (request.method === "POST" && url.pathname === "/admin/transfer") {
     const user = await authenticate(request, env);
     if (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID) return json({ error: "Only the Main Admin can transfer coins" }, 403);
-    let body;
-    try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
+    let body; try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
     const target = typeof body.userId === "string" ? body.userId.trim() : "";
     const amount = Number(body.amount);
+    const walletType = body.walletType === "GIFT" ? "GIFT" : "GOLDEN";
     const idempotencyKey = request.headers.get("idempotency-key") || "";
     if (!target || target === user.sub) return json({ error: "A different player userId is required" }, 400);
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000) return json({ error: "Amount must be a whole number between 1 and 100,000,000" }, 400);
     if (!/^[A-Za-z0-9_-]{8,128}$/.test(idempotencyKey)) return json({ error: "A valid idempotency-key header is required" }, 400);
-    const previous = await env.DB.prepare("SELECT id, from_user_id, to_user_id, amount FROM wallet_transactions WHERE idempotency_key = ?").bind(idempotencyKey).first();
+    const previous = await env.DB.prepare("SELECT id,from_user_id,to_user_id,from_wallet_type,to_wallet_type,amount FROM coin_wallet_transactions WHERE idempotency_key=?").bind(idempotencyKey).first();
     if (previous) {
-      if (previous.from_user_id !== user.sub || previous.to_user_id !== target || previous.amount !== amount) return json({ error: "Idempotency key was already used for a different transfer" }, 409);
-      return json({ ok: true, transactionId: previous.id, replayed: true });
+      if (previous.from_user_id!==user.sub||previous.to_user_id!==target||previous.from_wallet_type!=="GOLDEN"||previous.to_wallet_type!==walletType||previous.amount!==amount) return json({error:"Idempotency key was already used for a different transfer"},409);
+      return json({ok:true,transactionId:previous.id,replayed:true});
     }
-    await env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(target).run();
-    const id = crypto.randomUUID();
+    await env.DB.batch(["GOLDEN","GIFT","REFERRAL"].map(type=>env.DB.prepare("INSERT OR IGNORE INTO player_coin_wallets (user_id,wallet_type,balance) VALUES (?,?,0)").bind(target,type)));
+    const id=crypto.randomUUID(), now=new Date().toISOString();
     try {
-      await env.DB.prepare("INSERT INTO wallet_transactions (id, idempotency_key, type, from_user_id, to_user_id, amount, created_by, created_at) VALUES (?, ?, 'ADMIN_TRANSFER', ?, ?, ?, ?, ?)")
-        .bind(id, idempotencyKey, user.sub, target, amount, user.sub, new Date().toISOString()).run();
-    } catch (error) {
-      const message = String(error && error.message || error);
-      if (message.includes("INSUFFICIENT_FUNDS")) return json({ error: "Main Admin wallet has insufficient coins" }, 409);
-      return json({ error: "Transfer was rejected; no coins were transferred" }, 409);
+      await env.DB.prepare("INSERT INTO coin_wallet_transactions (id,idempotency_key,type,from_user_id,from_wallet_type,to_user_id,to_wallet_type,amount,created_by,created_at) VALUES (?,?,'ADMIN_TRANSFER',?,'GOLDEN',?,?,?, ?,?)")
+        .bind(id,idempotencyKey,user.sub,target,walletType,amount,user.sub,now).run();
+    } catch(error) {
+      const message=String(error?.message||error);
+      if(message.includes("INSUFFICIENT_FUNDS")) return json({error:"Main Admin Golden Wallet has insufficient coins"},409);
+      if(message.includes("GIFT_WALLET_DISABLED")) return json({error:"Gift Wallet is disabled by Main Admin"},409);
+      if(message.includes("GOLDEN_WALLET_DISABLED")) return json({error:"Golden Wallet is disabled by Main Admin"},409);
+      return json({error:"Transfer was rejected; no coins were transferred"},409);
     }
-    return json({ ok: true, transactionId: id, amount, toUserId: target });
+    return json({ok:true,transactionId:id,amount,toUserId:target,walletType});
   }
 
   if (request.method === "GET" && url.pathname === "/live-broadcasts") {
