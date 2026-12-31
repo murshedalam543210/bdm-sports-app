@@ -216,6 +216,78 @@ async function handle(request, env) {
     }
     return json({ ok: true, transactionId: id, amount, toUserId: target });
   }
+
+  if (request.method === "GET" && url.pathname === "/live-broadcasts") {
+    const rows = await env.DB.prepare("SELECT id, title, category, source_name AS sourceName, source_url AS sourceUrl, notes FROM live_broadcasts WHERE review_status = 'VERIFIED' AND is_published = 1 AND is_active = 1 ORDER BY category, title").all();
+    return json({ items: rows.results || [] });
+  }
+  if (url.pathname === "/admin/live-broadcasts" && request.method === "GET") {
+    const user = await authenticate(request, env);
+    if (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID) return json({ error: "Only the Main Admin can manage live broadcasts" }, 403);
+    const rows = await env.DB.prepare("SELECT id, title, category, source_name AS sourceName, source_url AS sourceUrl, notes, review_status AS reviewStatus, is_published AS isPublished, is_active AS isActive, created_at AS createdAt, updated_at AS updatedAt FROM live_broadcasts ORDER BY updated_at DESC").all();
+    const audit = await env.DB.prepare("SELECT id, broadcast_id AS broadcastId, action, actor_uid AS actorUid, before_state AS beforeState, after_state AS afterState, created_at AS createdAt FROM live_broadcast_audit ORDER BY created_at DESC LIMIT 100").all();
+    return json({ items: rows.results || [], audit: audit.results || [] });
+  }
+  if (url.pathname === "/admin/live-broadcasts" && request.method === "POST") {
+    const user = await authenticate(request, env);
+    if (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID) return json({ error: "Only the Main Admin can manage live broadcasts" }, 403);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const category = typeof body.category === "string" ? body.category.toUpperCase() : "";
+    const sourceName = typeof body.sourceName === "string" ? body.sourceName.trim() : "";
+    const sourceUrl = typeof body.sourceUrl === "string" ? body.sourceUrl.trim() : "";
+    const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 1000) : "";
+    let parsed;
+    try { parsed = new URL(sourceUrl); } catch { return json({ error: "Enter a valid official HTTPS broadcaster URL" }, 400); }
+    if (title.length < 2 || title.length > 120 || sourceName.length < 2 || sourceName.length > 120 || !["CRICKET","FOOTBALL","OTHER"].includes(category) || parsed.protocol !== "https:") return json({ error: "Title, category, broadcaster and an HTTPS official URL are required" }, 400);
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const state = { id, title, category, sourceName, sourceUrl, notes, reviewStatus: "PENDING", isPublished: false, isActive: true };
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO live_broadcasts (id,title,category,source_name,source_url,notes,review_status,is_published,is_active,created_by,updated_by,created_at,updated_at) VALUES (?,?,?,?,?,?,'PENDING',0,1,?,?,?,?)").bind(id,title,category,sourceName,sourceUrl,notes,user.sub,user.sub,now,now),
+      env.DB.prepare("INSERT INTO live_broadcast_audit (id,broadcast_id,action,actor_uid,before_state,after_state,created_at) VALUES (?,?, 'CREATED', ?, NULL, ?, ?)").bind(crypto.randomUUID(),id,user.sub,JSON.stringify(state),now)
+    ]);
+    return json({ ok: true, item: state }, 201);
+  }
+  if (url.pathname.startsWith("/admin/live-broadcasts/") && url.pathname.endsWith("/review") && request.method === "POST") {
+    const user = await authenticate(request, env);
+    if (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID) return json({ error: "Only the Main Admin can review live broadcasts" }, 403);
+    const id = decodeURIComponent(url.pathname.slice("/admin/live-broadcasts/".length, -"/review".length));
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
+    const reviewStatus = typeof body.reviewStatus === "string" ? body.reviewStatus.toUpperCase() : "";
+    if (!["VERIFIED","REJECTED","PENDING"].includes(reviewStatus)) return json({ error: "Invalid review status" }, 400);
+    const current = await env.DB.prepare("SELECT id,title,category,source_name AS sourceName,source_url AS sourceUrl,notes,review_status AS reviewStatus,is_published AS isPublished,is_active AS isActive FROM live_broadcasts WHERE id = ?").bind(id).first();
+    if (!current) return json({ error: "Broadcast not found" }, 404);
+    const next = { ...current, reviewStatus, isPublished: reviewStatus === "VERIFIED" ? !!current.isPublished : false };
+    const now = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE live_broadcasts SET review_status=?, is_published=?, updated_by=?, updated_at=? WHERE id=?").bind(reviewStatus,next.isPublished?1:0,user.sub,now,id),
+      env.DB.prepare("INSERT INTO live_broadcast_audit (id,broadcast_id,action,actor_uid,before_state,after_state,created_at) VALUES (?,?,?,?,?,?,?)").bind(crypto.randomUUID(),id,"REVIEWED",user.sub,JSON.stringify(current),JSON.stringify(next),now)
+    ]);
+    return json({ ok:true, item:next });
+  }
+  if (url.pathname.startsWith("/admin/live-broadcasts/") && url.pathname.endsWith("/publish") && request.method === "POST") {
+    const user = await authenticate(request, env);
+    if (!env.MAIN_ADMIN_UID || user.sub !== env.MAIN_ADMIN_UID) return json({ error: "Only the Main Admin can publish live broadcasts" }, 403);
+    const id = decodeURIComponent(url.pathname.slice("/admin/live-broadcasts/".length, -"/publish".length));
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
+    if (typeof body.published !== "boolean" || (body.active !== undefined && typeof body.active !== "boolean")) return json({ error: "published and optional active must be boolean" }, 400);
+    const current = await env.DB.prepare("SELECT id,title,category,source_name AS sourceName,source_url AS sourceUrl,notes,review_status AS reviewStatus,is_published AS isPublished,is_active AS isActive FROM live_broadcasts WHERE id = ?").bind(id).first();
+    if (!current) return json({ error: "Broadcast not found" }, 404);
+    if (body.published && current.reviewStatus !== "VERIFIED") return json({ error: "Verify the official source and rights before publishing" }, 409);
+    const active = body.active === undefined ? !!current.isActive : body.active;
+    const next = { ...current, isPublished: body.published, isActive: active };
+    const now = new Date().toISOString();
+    const action = body.published ? "PUBLISHED" : (!active ? "DISABLED" : "UNPUBLISHED");
+    await env.DB.batch([
+      env.DB.prepare("UPDATE live_broadcasts SET is_published=?, is_active=?, updated_by=?, updated_at=? WHERE id=?").bind(body.published?1:0,active?1:0,user.sub,now,id),
+      env.DB.prepare("INSERT INTO live_broadcast_audit (id,broadcast_id,action,actor_uid,before_state,after_state,created_at) VALUES (?,?,?,?,?,?,?)").bind(crypto.randomUUID(),id,action,user.sub,JSON.stringify(current),JSON.stringify(next),now)
+    ]);
+    return json({ ok:true, item:next });
+  }
   return json({ error: "Not found" }, 404);
 }
 
