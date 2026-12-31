@@ -26,6 +26,14 @@ export default function App() {
   const [referralPlayerEnabled, setReferralPlayerEnabled] = useState(false);
   const [referralBonusEnabled, setReferralBonusEnabled] = useState(false);
   const [referralCodeInput, setReferralCodeInput] = useState('');
+  const [liveItems, setLiveItems] = useState([]);
+  const [liveAudit, setLiveAudit] = useState([]);
+  const [liveTitle, setLiveTitle] = useState('');
+  const [liveCategory, setLiveCategory] = useState('CRICKET');
+  const [liveSourceName, setLiveSourceName] = useState('');
+  const [liveSourceUrl, setLiveSourceUrl] = useState('');
+  const [liveNotes, setLiveNotes] = useState('');
+  const [liveBusy, setLiveBusy] = useState(false);
   useEffect(() => onAuthStateChanged(auth, setUser), []);
   useEffect(() => { if (user && WALLET_API) loadReferral(); else setReferral(null); }, [user]);
   useEffect(() => {
@@ -51,6 +59,42 @@ export default function App() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Request failed');
     return data;
+  }
+
+  useEffect(() => {
+    if (!user || !WALLET_API) { setLiveItems([]); setLiveAudit([]); return; }
+    if (wallet?.isMainAdmin) loadAdminLive(); else loadPlayerLive();
+  }, [user, wallet?.isMainAdmin]);
+  async function loadPlayerLive() {
+    try {
+      const response = await fetch(WALLET_API + '/live-broadcasts');
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Live broadcasts unavailable');
+      setLiveItems(data.items || []);
+    } catch (e) { setMessage(e.message); }
+  }
+  async function loadAdminLive() {
+    try { const data = await api('/admin/live-broadcasts'); setLiveItems(data.items || []); setLiveAudit(data.audit || []); }
+    catch (e) { setMessage(e.message); }
+  }
+  async function addLiveBroadcast() {
+    setLiveBusy(true); setMessage('');
+    try {
+      await api('/admin/live-broadcasts', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({title:liveTitle,category:liveCategory,sourceName:liveSourceName,sourceUrl:liveSourceUrl,notes:liveNotes}) });
+      setLiveTitle(''); setLiveSourceName(''); setLiveSourceUrl(''); setLiveNotes('');
+      setMessage('Added for review. It stays hidden until verified and published.');
+      await loadAdminLive();
+    } catch(e) { setMessage(e.message); } finally { setLiveBusy(false); }
+  }
+  async function reviewLive(id, reviewStatus) {
+    setLiveBusy(true); setMessage('');
+    try { await api('/admin/live-broadcasts/'+encodeURIComponent(id)+'/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reviewStatus})}); await loadAdminLive(); }
+    catch(e) { setMessage(e.message); } finally { setLiveBusy(false); }
+  }
+  async function publishLive(item, published, active) {
+    setLiveBusy(true); setMessage('');
+    try { await api('/admin/live-broadcasts/'+encodeURIComponent(item.id)+'/publish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({published,active})}); await loadAdminLive(); }
+    catch(e) { setMessage(e.message); } finally { setLiveBusy(false); }
   }
   async function loadReferral() {
     try {
@@ -155,30 +199,32 @@ export default function App() {
         {tab === 'Games' && <><Text style={styles.muted}>Game catalogue only; gameplay is not connected yet.</Text><View style={styles.grid}>{games.map(g => <Tile key={g} title={g} subtitle="Virtual coins only" onPress={() => setSelectedGame(g)} />)}</View>{!!selectedGame && <View style={styles.panel}><Text style={styles.tileTitle}>{selectedGame}</Text><Text style={styles.muted}>Gameplay is not available yet.</Text><Pressable onPress={() => setSelectedGame('')}><Text style={styles.gold}>Close</Text></Pressable></View>}</>}
         {tab === 'Scores' && <><View style={styles.panel}><Text style={styles.tileTitle}>Cricket Live Hub</Text><Text style={styles.muted}>Live score provider is not connected yet.</Text></View><View style={styles.panel}><Text style={styles.tileTitle}>Football Live Hub</Text><Text style={styles.muted}>Live score provider is not connected yet.</Text></View><Tile title="Cricbuzz" subtitle="Open official scores website" onPress={() => Linking.openURL('https://www.cricbuzz.com/')} /></>}
         {tab === 'Watch' && <View>
-          <View style={styles.hero}>
-            <Text style={styles.heroEyebrow}>BDM SPORTS • OFFICIAL WATCH HUB</Text>
-            <Text style={styles.heroTitle}>Live Sports, the right way.</Text>
-            <Text style={styles.muted}>Find official broadcasters for cricket and football. Playback, subscriptions and regional availability are controlled by each broadcaster.</Text>
-          </View>
-          <View style={styles.panel}>
-            <Text style={styles.tileTitle}>🏏 Cricket</Text>
-            <Text style={styles.muted}>Official destinations for live matches, highlights and schedules.</Text>
-            <Pressable style={styles.action} onPress={() => Linking.openURL('https://www.tsports.com/')}><Text style={styles.actionText}>T Sports • Official website</Text></Pressable>
-            <Pressable style={styles.action} onPress={() => Linking.openURL('https://www.youtube.com/@gtvhdbd')}><Text style={styles.actionText}>GTV • Verified YouTube channel</Text></Pressable>
-            <Pressable style={styles.action} onPress={() => Linking.openURL('https://www.hotstar.com/in')}><Text style={styles.actionText}>Star Sports digital partner • JioHotstar (India)</Text></Pressable>
-            <Text style={styles.muted}>JioHotstar availability depends on country, event rights and subscription. T Sports may also require a paid account for live streams.</Text>
-          </View>
-          <View style={styles.panel}>
-            <Text style={styles.tileTitle}>⚽ Football</Text>
-            <Text style={styles.muted}>Choose an official broadcaster for the specific league or match. Rights vary by tournament and country.</Text>
-            <Pressable style={styles.action} onPress={() => Linking.openURL('https://www.tsports.com/')}><Text style={styles.actionText}>Check T Sports official coverage</Text></Pressable>
-            <Pressable style={styles.action} onPress={() => Linking.openURL('https://www.hotstar.com/in')}><Text style={styles.actionText}>Check JioHotstar official coverage</Text></Pressable>
-          </View>
-          <View style={styles.panel}>
-            <Text style={styles.tileTitle}>More channels coming</Text>
-            <Text style={styles.muted}>G Sports and Star Max are not activated yet. Their official streaming destinations and permission must be verified first.</Text>
-          </View>
-          <Text style={styles.notice}>BDM Sports does not host, record or rebroadcast third-party TV channels. Only broadcaster-authorized streams and official links are listed. Data charges and broadcaster subscriptions may apply.</Text>
+          <View style={styles.hero}><Text style={styles.heroEyebrow}>BDM SPORTS • OFFICIAL WATCH HUB</Text><Text style={styles.heroTitle}>Live Sports, the right way.</Text><Text style={styles.muted}>Only broadcasts reviewed and explicitly published by Main Admin appear here.</Text></View>
+          {wallet?.isMainAdmin ? <View style={styles.panel}>
+            <Text style={styles.tileTitle}>Main Admin • Live Telecast Control</Text>
+            <Text style={styles.muted}>New entries stay hidden until reviewed, verified and published.</Text>
+            <TextInput value={liveTitle} onChangeText={setLiveTitle} placeholder="Channel or event title" placeholderTextColor="#888" style={styles.field}/>
+            <View style={styles.grid}>{['CRICKET','FOOTBALL','OTHER'].map(c => <Pressable key={c} onPress={() => setLiveCategory(c)} style={styles.tile}><Text style={styles.tileTitle}>{liveCategory===c?'✓ ':''}{c}</Text></Pressable>)}</View>
+            <TextInput value={liveSourceName} onChangeText={setLiveSourceName} placeholder="Official broadcaster name" placeholderTextColor="#888" style={styles.field}/>
+            <TextInput value={liveSourceUrl} onChangeText={setLiveSourceUrl} placeholder="Official HTTPS broadcaster URL" placeholderTextColor="#888" autoCapitalize="none" style={styles.field}/>
+            <TextInput value={liveNotes} onChangeText={setLiveNotes} placeholder="Rights / country / review notes" placeholderTextColor="#888" style={styles.field}/>
+            <Pressable disabled={liveBusy||!liveTitle.trim()||!liveSourceName.trim()||!liveSourceUrl.trim()} onPress={addLiveBroadcast} style={styles.action}><Text style={styles.actionText}>Add for Admin Review</Text></Pressable>
+            <Text style={styles.section}>Review and publishing</Text>
+            {liveItems.map(item => <View key={item.id} style={styles.panel}>
+              <Text style={styles.tileTitle}>{item.title} • {item.category}</Text><Text style={styles.muted}>{item.sourceName} • {item.sourceUrl}</Text>
+              <Text style={styles.muted}>Review: {item.reviewStatus} • Published: {item.isPublished?'YES':'NO'} • Active: {item.isActive?'YES':'NO'}</Text>
+              {item.reviewStatus!=='VERIFIED' && <Pressable disabled={liveBusy} onPress={()=>reviewLive(item.id,'VERIFIED')} style={styles.action}><Text style={styles.actionText}>Verify Official Source / Rights</Text></Pressable>}
+              <Pressable disabled={liveBusy||item.reviewStatus!=='VERIFIED'} onPress={()=>publishLive(item,!item.isPublished,item.isActive)} style={styles.action}><Text style={styles.actionText}>{item.isPublished?'Hide from Player App':'Publish to Player App'}</Text></Pressable>
+              <Pressable disabled={liveBusy} onPress={()=>publishLive(item,false,false)}><Text style={styles.gold}>Turn Off</Text></Pressable>
+              {item.reviewStatus!=='REJECTED' && <Pressable disabled={liveBusy} onPress={()=>reviewLive(item.id,'REJECTED')}><Text style={styles.error}>Reject / Keep Hidden</Text></Pressable>}
+            </View>)}
+            <Text style={styles.section}>Admin audit history</Text>{liveAudit.slice(0,20).map(a=><Text key={a.id} style={styles.muted}>{a.action} • {a.broadcastId} • {a.actorUid} • {a.createdAt}</Text>)}
+          </View> : <View style={styles.panel}>
+            <Text style={styles.tileTitle}>Published Live Channels & Events</Text>
+            {liveItems.length===0?<Text style={styles.muted}>No live channels or events have been published by Main Admin yet.</Text>:liveItems.map(item=><View key={item.id} style={styles.panel}><Text style={styles.tileTitle}>{item.title}</Text><Text style={styles.muted}>{item.category} • {item.sourceName}</Text>{!!item.notes&&<Text style={styles.muted}>{item.notes}</Text>}<Pressable style={styles.action} onPress={()=>Linking.openURL(item.sourceUrl)}><Text style={styles.actionText}>Open Official Broadcast</Text></Pressable></View>)}
+          </View>}
+          <Text style={styles.notice}>BDM Sports does not host or rebroadcast third-party TV. Only official HTTPS broadcaster destinations can be added. Main Admin must verify rights and publish each item.</Text>
+          {!!message && <Text style={styles.error}>{message}</Text>}
         </View>}
         {tab === 'Referral' && <View style={styles.panel}>
           <Text style={styles.tileTitle}>Your Referral</Text>
