@@ -1,0 +1,11 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createMatch,startMatch,rollDice,legalMoves,applyMove,FINISHED} from "../ludo-engine.js";
+const ps=[{uid:"a"},{uid:"b"}],active=(players=ps)=>startMatch(createMatch({roomId:"test",players}));
+test("creates valid 2 and 4 player rooms",()=>{assert.equal(createMatch({roomId:"2",players:ps}).mode,"TWO_PLAYER");const m=createMatch({roomId:"4",players:[...ps,{uid:"c"},{uid:"d"}]});assert.equal(m.players.length,4);assert.equal(new Set(m.players.map(p=>p.color)).size,4);assert.throws(()=>createMatch({roomId:"x",players:[{uid:"a"}]}));assert.throws(()=>createMatch({roomId:"x",players:[{uid:"a"},{uid:"a"}]}));});
+test("yard exit requires six",()=>{let m=rollDice(active(),"a",5);assert.deepEqual(legalMoves(m,"a"),[]);assert.equal(m.currentPlayer,1);m=rollDice(m,"b",6);assert.deepEqual(legalMoves(m,"b"),[0,1,2,3]);});
+test("six allows entry and another roll",()=>{const m=rollDice(active(),"a",6),n=applyMove(m,"a",0).match;assert.equal(n.players[0].tokens[0],0);assert.equal(n.currentPlayer,0);});
+test("three sixes forfeit the turn",()=>{let m=active();for(let i=0;i<2;i++){m=rollDice(m,"a",6);m=applyMove(m,"a",i).match;}m=rollDice(m,"a",6);assert.equal(m.currentPlayer,1);assert.equal(m.players[0].sixesInRow,0);});
+test("rejects out-of-turn and invalid moves",()=>{const m=active();assert.throws(()=>rollDice(m,"b",4),/Not your turn/);assert.throws(()=>rollDice(m,"a",7),/Invalid dice/);assert.throws(()=>applyMove(m,"a",0),/Invalid game phase/);});
+test("requires exact roll to finish",()=>{let m=active();m.players[0].tokens=[57,-1,-1,-1];m=rollDice(m,"a",2);assert.deepEqual(legalMoves(m,"a"),[]);});
+test("detects a winner",()=>{let m=active();m.players[0].tokens=[57,57,57,57];m.diceValue=1;m.phase="MOVE";const n=applyMove(m,"a",0).match;assert.equal(n.players[0].tokens[0],FINISHED);assert.equal(n.winnerUid,"a");assert.equal(n.status,"COMPLETED");});
