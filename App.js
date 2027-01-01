@@ -258,6 +258,14 @@ export default function App() {
   }
 
 
+
+  useEffect(() => {
+    if (!user || selectedGame !== 'Ludo') return;
+    const beat = () => api('/ludo/presence', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({displayName:user.displayName || user.email?.split('@')[0] || 'Player',availability:ludoRoom ? 'BUSY' : 'AVAILABLE',roomCode:ludoRoom?.code || null}) }).catch(() => {});
+    beat();
+    const timer = setInterval(beat, 30000);
+    return () => clearInterval(timer);
+  }, [user, selectedGame, ludoRoom?.code]);
   async function refreshLudoLobby() {
     try { const [online,rooms]=await Promise.all([api('/ludo/online'),api('/ludo/rooms')]);setLudoOnline(online.players||[]);setLudoRooms(rooms.rooms||[]); }
     catch(e){setMessage(e.message);}
