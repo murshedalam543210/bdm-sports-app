@@ -22,9 +22,15 @@ export function legalMoves(match,uid){
 }
 export function rollDice(match,uid,value,now=new Date().toISOString()){
  assertTurn(match,uid,"ROLL");if(!Number.isInteger(value)||value<1||value>6)throw new Error("Invalid dice value");
- const n=structuredClone(match),p=n.players[n.currentPlayer];p.sixesInRow=value===6?p.sixesInRow+1:0;
- if(p.sixesInRow===3){p.sixesInRow=0;n.currentPlayer=(n.currentPlayer+1)%n.players.length;n.diceValue=null;n.phase="ROLL";}
- else {n.diceValue=value;n.phase=legalMoves(n,uid).length?"MOVE":"ROLL";if(n.phase==="ROLL"){n.diceValue=null;if(value!==6)n.currentPlayer=(n.currentPlayer+1)%n.players.length;}}
+ const n=structuredClone(match),p=n.players[n.currentPlayer];
+ if(value===6)p.sixesInRow+=1;else p.sixesInRow=0;
+ if(p.sixesInRow>=3){p.sixesInRow=0;n.currentPlayer=(n.currentPlayer+1)%n.players.length;n.diceValue=null;n.phase="ROLL";}
+ else {
+   n.diceValue=value;
+   const moves=legalMoves(n,uid);
+   if(moves.length)n.phase="MOVE";
+   else {n.diceValue=null;n.phase="ROLL";if(value!==6)n.currentPlayer=(n.currentPlayer+1)%n.players.length;}
+ }
  n.updatedAt=now;n.version++;return n;
 }
 export function applyMove(match,uid,tokenIndex,now=new Date().toISOString()){
