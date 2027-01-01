@@ -47,8 +47,14 @@ async function handle(request, env) {
   if (!env.DB) return json({ error: "Wallet database is not configured" }, 503);
   if (request.method === "GET" && url.pathname === "/games/history") {
     const user = await authenticate(request, env);
-    const rows = await env.DB.prepare("SELECT id, game_key AS gameKey, stake, dice_json AS diceJson, outcome, payout, created_at AS createdAt FROM game_rounds WHERE user_id = ? ORDER BY created_at DESC LIMIT 30").bind(user.sub).all();
-    return json({ rounds: (rows.results || []).map(row => ({ ...row, dice: JSON.parse(row.diceJson) })) });
+    const [diceRows, reelRows] = await Promise.all([
+      env.DB.prepare("SELECT id, 'BINGO_DICE' AS gameKey, stake, dice_json AS resultJson, outcome, payout, created_at AS createdAt FROM game_rounds WHERE user_id = ?").bind(user.sub).all(),
+      env.DB.prepare("SELECT id, '777' AS gameKey, stake, reels_json AS resultJson, outcome, payout, created_at AS createdAt FROM game_777_rounds WHERE user_id = ?").bind(user.sub).all()
+    ]);
+    const rounds = [...(diceRows.results || []), ...(reelRows.results || [])]
+      .map(row => ({ id: row.id, gameKey: row.gameKey, stake: row.stake, outcome: row.outcome, payout: row.payout, createdAt: row.createdAt, result: JSON.parse(row.resultJson) }))
+      .sort((a,b) => b.createdAt.localeCompare(a.createdAt)).slice(0,30);
+    return json({ rounds });
   }
   if (request.method === "POST" && url.pathname === "/games/bingo-dice/play") {
     const user = await authenticate(request, env);
@@ -93,6 +99,42 @@ async function handle(request, env) {
     }
     const wallet = await env.DB.prepare("SELECT balance FROM wallets WHERE user_id = ?").bind(user.sub).first();
     return json({ ok: true, round: { id, stake, dice, outcome, payout, balance: wallet.balance, createdAt } });
+  }
+  if (request.method === "POST" && url.pathname === "/games/777/play") {
+    const user = await authenticate(request, env);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
+    const stake = Number(body.stake);
+    const idempotencyKey = request.headers.get("idempotency-key") || "";
+    if (!Number.isSafeInteger(stake) || stake < 10 || stake > 1000) return json({ error: "Stake must be a whole number from 10 to 1,000 virtual coins" }, 400);
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(idempotencyKey)) return json({ error: "A valid idempotency-key header is required" }, 400);
+    const previous = await env.DB.prepare("SELECT id,user_id,stake,reels_json,outcome,payout,created_at FROM game_777_rounds WHERE idempotency_key=?").bind(idempotencyKey).first();
+    if (previous) {
+      if (previous.user_id !== user.sub || previous.stake !== stake) return json({ error: "Idempotency key was already used for a different round" }, 409);
+      const wallet = await env.DB.prepare("SELECT balance FROM wallets WHERE user_id=?").bind(user.sub).first();
+      return json({ ok:true,replayed:true,round:{id:previous.id,stake,reels:JSON.parse(previous.reels_json),outcome:previous.outcome,payout:previous.payout,balance:wallet?.balance ?? 0,createdAt:previous.created_at} });
+    }
+    await env.DB.prepare("INSERT OR IGNORE INTO wallets(user_id,balance) VALUES(?,0)").bind(user.sub).run();
+    const secureSymbol = () => {
+      let value=255;
+      while(value>=252){const sample=new Uint8Array(1);crypto.getRandomValues(sample);value=sample[0];}
+      return (value%7)+1;
+    };
+    const reels=[secureSymbol(),secureSymbol(),secureSymbol()];
+    const outcome=reels.every(v=>v===7)?"JACKPOT_777":reels[0]===reels[1]&&reels[1]===reels[2]?"TRIPLE":(reels[0]===reels[1]||reels[1]===reels[2]||reels[0]===reels[2])?"PAIR":"MISS";
+    const payout=outcome==="JACKPOT_777"?stake*12:outcome==="TRIPLE"?stake*5:outcome==="PAIR"?stake*2:0;
+    const id=crypto.randomUUID(),createdAt=new Date().toISOString();
+    try {
+      await env.DB.prepare("INSERT INTO game_777_rounds(id,idempotency_key,user_id,stake,reels_json,outcome,payout,created_at) VALUES(?,?,?,?,?,?,?,?)")
+        .bind(id,idempotencyKey,user.sub,stake,JSON.stringify(reels),outcome,payout,createdAt).run();
+    } catch(error) {
+      const message=String(error&&error.message||error);
+      if(message.includes("INSUFFICIENT_FUNDS")) return json({error:"Not enough available virtual coins for this stake"},409);
+      if(message.includes("UNIQUE")) return json({error:"This round was already processed; refresh game history"},409);
+      throw error;
+    }
+    const wallet=await env.DB.prepare("SELECT balance FROM wallets WHERE user_id=?").bind(user.sub).first();
+    return json({ok:true,round:{id,stake,reels,outcome,payout,balance:wallet.balance,createdAt}});
   }
   if (request.method === "GET" && url.pathname === "/wallet") {
     const user = await authenticate(request, env);
