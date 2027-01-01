@@ -11,6 +11,10 @@ function Tile({ title, subtitle, onPress }) { return <Pressable onPress={onPress
 export default function App() {
   const [tab, setTab] = useState('Home');
   const [selectedGame, setSelectedGame] = useState('');
+  const [gameStake, setGameStake] = useState('10');
+  const [gameBusy, setGameBusy] = useState(false);
+  const [gameRounds, setGameRounds] = useState([]);
+  const [lastGameRound, setLastGameRound] = useState(null);
   const [user, setUser] = useState(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -190,6 +194,37 @@ export default function App() {
     finally { setBusy(false); }
   }
 
+  async function loadGameHistory() {
+    try {
+      const data = await api('/games/history');
+      setGameRounds(data.rounds || []);
+    } catch (e) { setMessage(e.message); }
+  }
+
+  async function playBingoDice() {
+    const stake = Number(gameStake);
+    if (!Number.isSafeInteger(stake) || stake < 10 || stake > 1000) {
+      setMessage('Stake must be a whole number from 10 to 1,000 coins.');
+      return;
+    }
+    setGameBusy(true); setMessage(''); setLastGameRound(null);
+    try {
+      const data = await api('/games/bingo-dice/play', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': 'bingo_' + user.uid + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9)
+        },
+        body: JSON.stringify({ stake })
+      });
+      setLastGameRound(data.round);
+      setWallet(current => current ? { ...current, balance: data.round.balance } : current);
+      await loadGameHistory();
+      setMessage(data.round.outcome === 'TRIPLE' ? 'TRIPLE! You won 6× your stake.' : data.round.outcome === 'PAIR' ? 'PAIR! You won 2× your stake.' : 'No match this round. Try again when ready.');
+    } catch (e) { setMessage(e.message); }
+    finally { setGameBusy(false); }
+  }
+
   async function authenticate(create) {
     setBusy(true); setMessage('');
     try {
@@ -216,7 +251,28 @@ export default function App() {
         <Pressable onPress={() => signOut(auth)}><Text style={styles.gold}>Sign out</Text></Pressable>
         <Text style={styles.heading}>{heading}</Text>
         {tab === 'Home' && <><View style={styles.hero}><Text style={styles.heroEyebrow}>YOUR DAILY SPORTS HUB</Text><Text style={styles.heroTitle}>Play smart. Follow every match.</Text><Text style={styles.muted}>Scores, games and community in one place.</Text></View><Text style={styles.section}>Explore</Text><View style={styles.grid}><Tile title="Gaming Lounge" subtitle="9 games" onPress={() => setTab('Games')} /><Tile title="Live Scores" subtitle="Cricket & Football" onPress={() => setTab('Scores')} /><Tile title="Watch Hub" subtitle="Official links only" onPress={() => setTab('Watch')} /><Tile title="Virtual Wallet" subtitle="Coin activity" onPress={() => setTab('Wallet')} /></View><Text style={styles.notice}>Virtual coins only • No real money • No cash-out</Text></>}
-        {tab === 'Games' && <><Text style={styles.muted}>Game catalogue only; gameplay is not connected yet.</Text><View style={styles.grid}>{games.map(g => <Tile key={g} title={g} subtitle="Virtual coins only" onPress={() => setSelectedGame(g)} />)}</View>{!!selectedGame && <View style={styles.panel}><Text style={styles.tileTitle}>{selectedGame}</Text><Text style={styles.muted}>Gameplay is not available yet.</Text><Pressable onPress={() => setSelectedGame('')}><Text style={styles.gold}>Close</Text></Pressable></View>}</>}
+        {tab === 'Games' && <>
+          <Text style={styles.muted}>Choose a game. Bingo Dice is the first connected playable game; other games are being developed.</Text>
+          <View style={styles.grid}>{games.map(g => <Tile key={g} title={g} subtitle={g === 'Bingo Dice' ? 'PLAYABLE • Virtual coins' : 'Coming soon'} onPress={() => { setSelectedGame(g); if (g === 'Bingo Dice') loadGameHistory(); }} />)}</View>
+          {!!selectedGame && <View style={styles.panel}>
+            <Text style={styles.tileTitle}>{selectedGame}</Text>
+            {selectedGame === 'Bingo Dice' ? <>
+              <Text style={styles.muted}>Three dice are rolled by the secure server. Triple = 6× payout, Pair = 2× payout, no match = stake lost. All coins are virtual.</Text>
+              <Text style={styles.muted}>Available wallet: {Number(wallet?.balance || 0).toLocaleString()} coins</Text>
+              <TextInput value={gameStake} onChangeText={setGameStake} placeholder="Stake (10–1,000 coins)" placeholderTextColor="#888" keyboardType="number-pad" style={styles.field}/>
+              <Pressable disabled={gameBusy} onPress={playBingoDice} style={styles.action}><Text style={styles.actionText}>{gameBusy ? 'Rolling…' : 'ROLL DICE'}</Text></Pressable>
+              {!!lastGameRound && <View style={styles.panel}>
+                <Text style={styles.tileTitle}>Dice: {lastGameRound.dice.join('  •  ')}</Text>
+                <Text style={styles.muted}>Result: {lastGameRound.outcome} • Stake: {lastGameRound.stake} • Payout: {lastGameRound.payout}</Text>
+                <Text style={styles.balance}>Balance: {Number(lastGameRound.balance).toLocaleString()}</Text>
+              </View>}
+              <Text style={styles.section}>Your recent rounds</Text>
+              {gameRounds.length ? gameRounds.slice(0,10).map(round => <Text key={round.id} style={styles.muted}>{round.outcome} • Dice {round.dice.join('-')} • Stake {round.stake} • Payout {round.payout} • {round.createdAt}</Text>) : <Text style={styles.muted}>No rounds played yet.</Text>}
+            </> : <Text style={styles.muted}>This game is not playable yet. It will be enabled after its gameplay and server-side wallet tests are complete.</Text>}
+            <Pressable onPress={() => setSelectedGame('')}><Text style={styles.gold}>Close</Text></Pressable>
+          </View>}
+          {!!message && <Text style={styles.error}>{message}</Text>}
+        </>}
         {tab === 'Scores' && <><View style={styles.panel}><Text style={styles.tileTitle}>Cricket Live Hub</Text><Text style={styles.muted}>Live score provider is not connected yet.</Text></View><View style={styles.panel}><Text style={styles.tileTitle}>Football Live Hub</Text><Text style={styles.muted}>Live score provider is not connected yet.</Text></View><Tile title="Cricbuzz" subtitle="Open official scores website" onPress={() => Linking.openURL('https://www.cricbuzz.com/')} /></>}
         {tab === 'Watch' && <View>
           <View style={styles.hero}><Text style={styles.heroEyebrow}>BDM SPORTS • OFFICIAL WATCH HUB</Text><Text style={styles.heroTitle}>Live Sports, the right way.</Text><Text style={styles.muted}>Only broadcasts reviewed and explicitly published by Main Admin appear here.</Text></View>
