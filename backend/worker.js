@@ -61,6 +61,19 @@ function ludoDie() {
   while(value>=252){const sample=new Uint8Array(1);crypto.getRandomValues(sample);value=sample[0];}
   return (value%6)+1;
 }
+
+function advanceLudoBot(game, now) {
+  let next=game;
+  for(let turn=0;turn<12 && next.status==="ACTIVE" && next.players[next.currentPlayer]?.kind==="BOT";turn++) {
+    if(next.phase==="ROLL") next=rollDice(next,next.players[next.currentPlayer].uid,ludoDie(),now);
+    if(next.phase==="MOVE") {
+      const uid=next.players[next.currentPlayer].uid;
+      const moves=legalMoves(next,uid);
+      if(moves.length) next=applyMove(next,uid,moves[Math.floor(Math.random()*moves.length)],now).match;
+    }
+  }
+  return next;
+}
 function safeName(value) {
   return String(value||"Player").replace(/[<>\u0000-\u001f]/g,"").trim().slice(0,32)||"Player";
 }
@@ -176,7 +189,13 @@ async function handleLudo(request, env, url, user) {
       const changed=await env.DB.prepare("UPDATE ludo_rooms SET state_json=?,version=version+1,updated_at=? WHERE code=? AND version=?")
         .bind(JSON.stringify({game:result.match}),now,code,row.version).run();
       if(changed.meta?.changes!==1)return json({error:"Another move was saved first; refresh the match"},409);
-      return json({ok:true,game:result.match,captured:result.captured});
+      const afterBot=advanceLudoBot(result.match,now);
+      if(afterBot!==result.match) {
+        const saved=await env.DB.prepare("UPDATE ludo_rooms SET state_json=?,version=version+1,updated_at=? WHERE code=? AND version=?")
+          .bind(JSON.stringify({game:afterBot}),now,code,row.version).run();
+        if(saved.meta?.changes!==1)return json({error:"Match changed while computer was moving; refresh the match"},409);
+      }
+      return json({ok:true,game:afterBot,captured:result.captured});
     }
     if(action==="chat"&&request.method==="GET") {
       if(!roomMember(state,user.sub))return json({error:"You are not a member of this room"},403);
