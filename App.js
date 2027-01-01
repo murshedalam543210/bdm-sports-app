@@ -266,6 +266,23 @@ export default function App() {
     const timer = setInterval(beat, 30000);
     return () => clearInterval(timer);
   }, [user, selectedGame, ludoRoom?.code]);
+
+  useEffect(() => {
+    if (!user || selectedGame !== 'Ludo') return;
+    refreshLudoLobby();
+    const lobbyTimer = setInterval(refreshLudoLobby, 15000);
+    return () => clearInterval(lobbyTimer);
+  }, [user, selectedGame]);
+
+  useEffect(() => {
+    if (!user || selectedGame !== 'Ludo' || !ludoCode || !ludoRoom) return;
+    const refresh = () => {
+      ludoRefreshRoom();
+      if (ludoRoom.game) ludoLoadChat();
+    };
+    const roomTimer = setInterval(refresh, 5000);
+    return () => clearInterval(roomTimer);
+  }, [user, selectedGame, ludoCode, !!ludoRoom?.game]);
   async function refreshLudoLobby() {
     try { const [online,rooms]=await Promise.all([api('/ludo/online'),api('/ludo/rooms')]);setLudoOnline(online.players||[]);setLudoRooms(rooms.rooms||[]); }
     catch(e){setMessage(e.message);}
