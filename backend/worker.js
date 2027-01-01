@@ -1,3 +1,4 @@
+import { createMatch, startMatch, rollDice, legalMoves, applyMove } from "./ludo-engine.js";
 const corsHeaders = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, OPTIONS",
@@ -39,12 +40,178 @@ async function authenticate(request, env) {
   return verifyFirebaseToken(token, env.FIREBASE_PROJECT_ID);
 }
 
+
+async function ensureLudoSchema(db) {
+  await db.batch([
+    db.prepare("CREATE TABLE IF NOT EXISTS ludo_rooms (code TEXT PRIMARY KEY, host_uid TEXT NOT NULL, visibility TEXT NOT NULL CHECK (visibility IN ('PUBLIC','PRIVATE')), max_players INTEGER NOT NULL CHECK (max_players IN (2,4)), state_json TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, expires_at TEXT NOT NULL)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_ludo_rooms_queue ON ludo_rooms(visibility, expires_at, updated_at)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS ludo_presence (user_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, game_key TEXT NOT NULL, availability TEXT NOT NULL, room_code TEXT, last_seen TEXT NOT NULL)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_ludo_presence_seen ON ludo_presence(last_seen)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS ludo_chat (id TEXT PRIMARY KEY, room_code TEXT NOT NULL, user_id TEXT NOT NULL, display_name TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_ludo_chat_room ON ludo_chat(room_code, created_at)")
+  ]);
+}
+function ludoCode() {
+  const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes=crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(bytes,b=>alphabet[b%alphabet.length]).join("");
+}
+function ludoDie() {
+  let value=255;
+  while(value>=252){const sample=new Uint8Array(1);crypto.getRandomValues(sample);value=sample[0];}
+  return (value%6)+1;
+}
+function safeName(value) {
+  return String(value||"Player").replace(/[<>\u0000-\u001f]/g,"").trim().slice(0,32)||"Player";
+}
+function roomMember(state, uid) {
+  const players=state.lobby?.players || state.game?.players || [];
+  return players.some(player=>player.uid===uid);
+}
+async function handleLudo(request, env, url, user) {
+  await ensureLudoSchema(env.DB);
+  const path=url.pathname;
+  const now=new Date().toISOString();
+  // Opportunistic cleanup keeps presence and expired invite rooms bounded.
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM ludo_presence WHERE last_seen < ?").bind(new Date(Date.now()-120000).toISOString()),
+    env.DB.prepare("DELETE FROM ludo_chat WHERE room_code IN (SELECT code FROM ludo_rooms WHERE expires_at < ?)").bind(now),
+    env.DB.prepare("DELETE FROM ludo_rooms WHERE expires_at < ?").bind(now)
+  ]);
+  if(path==="/ludo/presence" && request.method==="POST") {
+    let body;try{body=await request.json();}catch{return json({error:"Invalid JSON body"},400);}
+    const displayName=safeName(body.displayName);
+    const availability=body.availability==="BUSY"?"BUSY":"AVAILABLE";
+    const roomCode=typeof body.roomCode==="string"&&/^[A-HJ-NP-Z2-9]{6}$/.test(body.roomCode)?body.roomCode:null;
+    await env.DB.prepare("INSERT INTO ludo_presence(user_id,display_name,game_key,availability,room_code,last_seen) VALUES(?,?,'LUDO',?,?,?) ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name,availability=excluded.availability,room_code=excluded.room_code,last_seen=excluded.last_seen")
+      .bind(user.sub,displayName,availability,roomCode,now).run();
+    return json({ok:true,lastSeen:now});
+  }
+  if(path==="/ludo/online" && request.method==="GET") {
+    const rows=await env.DB.prepare("SELECT user_id AS userId,display_name AS displayName,game_key AS gameKey,availability,room_code AS roomCode,last_seen AS lastSeen FROM ludo_presence WHERE user_id<>? AND last_seen>=? ORDER BY last_seen DESC LIMIT 100")
+      .bind(user.sub,new Date(Date.now()-90000).toISOString()).all();
+    return json({players:rows.results||[],onlineCount:(rows.results||[]).length});
+  }
+  if(path==="/ludo/rooms" && request.method==="GET") {
+    const rows=await env.DB.prepare("SELECT code,host_uid AS hostUid,max_players AS maxPlayers,state_json AS stateJson,updated_at AS updatedAt FROM ludo_rooms WHERE visibility='PUBLIC' AND expires_at>? ORDER BY updated_at DESC LIMIT 50").bind(now).all();
+    return json({rooms:(rows.results||[]).map(row=>{const state=JSON.parse(row.stateJson);return {code:row.code,hostUid:row.hostUid,maxPlayers:row.maxPlayers,players:state.lobby.players.length,status:state.lobby.status,updatedAt:row.updatedAt};})});
+  }
+  if(path==="/ludo/rooms" && request.method==="POST") {
+    let body;try{body=await request.json();}catch{return json({error:"Invalid JSON body"},400);}
+    const maxPlayers=Number(body.maxPlayers||2),visibility=body.visibility==="PUBLIC"?"PUBLIC":"PRIVATE";
+    const againstBot=body.mode==="AI";
+    if(![2,4].includes(maxPlayers)|| (againstBot&&maxPlayers!==2))return json({error:"Choose a 2 or 4 player room; AI mode uses 2 seats"},400);
+    const code=ludoCode(),displayName=safeName(body.displayName);
+    const players=[{uid:user.sub,displayName,kind:"HUMAN"}];
+    if(againstBot)players.push({uid:"BOT:"+code,displayName:"BDM Computer",kind:"BOT"});
+    const state={lobby:{status:"WAITING",mode:againstBot?"AI":maxPlayers===2?"TWO_PLAYER":"FOUR_PLAYER",players}};
+    const expiresAt=new Date(Date.now()+12*60*60*1000).toISOString();
+    await env.DB.prepare("INSERT INTO ludo_rooms(code,host_uid,visibility,max_players,state_json,version,created_at,updated_at,expires_at) VALUES(?,?,?,?,?,1,?,?,?)")
+      .bind(code,user.sub,visibility,maxPlayers,JSON.stringify(state),now,now,expiresAt).run();
+    await env.DB.prepare("INSERT INTO ludo_presence(user_id,display_name,game_key,availability,room_code,last_seen) VALUES(?,?,'LUDO','BUSY',?,?) ON CONFLICT(user_id) DO UPDATE SET display_name=excluded.display_name,availability='BUSY',room_code=excluded.room_code,last_seen=excluded.last_seen")
+      .bind(user.sub,displayName,code,now).run();
+    return json({ok:true,code,room:state.lobby},201);
+  }
+  if(path==="/ludo/matchmaking" && request.method==="POST") {
+    let body;try{body=await request.json();}catch{return json({error:"Invalid JSON body"},400);}
+    const maxPlayers=Number(body.maxPlayers||2);
+    if(![2,4].includes(maxPlayers))return json({error:"Choose 2 or 4 players"},400);
+    const candidates=await env.DB.prepare("SELECT code,host_uid,state_json,version FROM ludo_rooms WHERE visibility='PUBLIC' AND max_players=? AND expires_at>? ORDER BY created_at ASC LIMIT 20").bind(maxPlayers,now).all();
+    for(const room of candidates.results||[]){
+      const state=JSON.parse(room.state_json),players=state.lobby?.players||[];
+      if(state.lobby?.status!=="WAITING"||players.length>=maxPlayers||players.some(p=>p.uid===user.sub))continue;
+      players.push({uid:user.sub,displayName:safeName(body.displayName),kind:"HUMAN"});
+      state.lobby.players=players;
+      const changed=await env.DB.prepare("UPDATE ludo_rooms SET state_json=?,version=version+1,updated_at=? WHERE code=? AND version=? AND expires_at>?")
+        .bind(JSON.stringify(state),now,room.code,room.version,now).run();
+      if(changed.meta?.changes===1)return json({ok:true,code:room.code,room:state.lobby,joined:true});
+    }
+    const code=ludoCode(),state={lobby:{status:"WAITING",mode:maxPlayers===2?"TWO_PLAYER":"FOUR_PLAYER",players:[{uid:user.sub,displayName:safeName(body.displayName),kind:"HUMAN"}]}};
+    const expiresAt=new Date(Date.now()+12*60*60*1000).toISOString();
+    await env.DB.prepare("INSERT INTO ludo_rooms(code,host_uid,visibility,max_players,state_json,version,created_at,updated_at,expires_at) VALUES(?,?,'PUBLIC',?,?,1,?,?,?)")
+      .bind(code,user.sub,maxPlayers,JSON.stringify(state),now,now,expiresAt).run();
+    return json({ok:true,code,room:state.lobby,joined:false},201);
+  }
+  const match=path.match(/^\/ludo\/rooms\/([A-HJ-NP-Z2-9]{6})(?:\/(join|start|roll|move|chat))?$/);
+  if(match) {
+    const code=match[1],action=match[2]||"";
+    const row=await env.DB.prepare("SELECT code,host_uid,visibility,max_players,state_json,version,expires_at FROM ludo_rooms WHERE code=? AND expires_at>?").bind(code,now).first();
+    if(!row)return json({error:"Room not found or invite expired"},404);
+    const state=JSON.parse(row.state_json);
+    if(action==="join"&&request.method==="POST") {
+      let body;try{body=await request.json();}catch{return json({error:"Invalid JSON body"},400);}
+      const lobby=state.lobby;
+      if(!lobby||lobby.status!=="WAITING")return json({error:"This room has already started"},409);
+      if(lobby.players.some(p=>p.uid===user.sub))return json({ok:true,code,room:lobby,alreadyJoined:true});
+      if(lobby.players.length>=row.max_players)return json({error:"Room is full"},409);
+      lobby.players.push({uid:user.sub,displayName:safeName(body.displayName),kind:"HUMAN"});
+      const changed=await env.DB.prepare("UPDATE ludo_rooms SET state_json=?,version=version+1,updated_at=? WHERE code=? AND version=?")
+        .bind(JSON.stringify(state),now,code,row.version).run();
+      if(changed.meta?.changes!==1)return json({error:"Room changed; refresh and try again"},409);
+      return json({ok:true,code,room:lobby});
+    }
+    if(action==="start"&&request.method==="POST") {
+      if(row.host_uid!==user.sub)return json({error:"Only the room host can start the match"},403);
+      if(!state.lobby||state.lobby.players.length!==row.max_players)return json({error:"Room is not full yet"},409);
+      let game;
+      try{game=startMatch(createMatch({roomId:code,players:state.lobby.players,now}),now);}catch(error){return json({error:String(error.message||error)},400);}
+      const next={game};
+      const changed=await env.DB.prepare("UPDATE ludo_rooms SET state_json=?,version=version+1,updated_at=? WHERE code=? AND version=?")
+        .bind(JSON.stringify(next),now,code,row.version).run();
+      if(changed.meta?.changes!==1)return json({error:"Room changed; refresh and try again"},409);
+      return json({ok:true,code,game});
+    }
+    if(action==="roll"&&request.method==="POST") {
+      if(!state.game||!roomMember(state,user.sub))return json({error:"You are not a member of this active match"},403);
+      let game;try{game=rollDice(state.game,user.sub,ludoDie(),now);}catch(error){return json({error:String(error.message||error)},409);}
+      const changed=await env.DB.prepare("UPDATE ludo_rooms SET state_json=?,version=version+1,updated_at=? WHERE code=? AND version=?")
+        .bind(JSON.stringify({game}),now,code,row.version).run();
+      if(changed.meta?.changes!==1)return json({error:"Another move was saved first; refresh the match"},409);
+      return json({ok:true,game,legalMoves:legalMoves(game,user.sub)});
+    }
+    if(action==="move"&&request.method==="POST") {
+      if(!state.game||!roomMember(state,user.sub))return json({error:"You are not a member of this active match"},403);
+      let body;try{body=await request.json();}catch{return json({error:"Invalid JSON body"},400);}
+      let result;try{result=applyMove(state.game,user.sub,Number(body.tokenIndex),now);}catch(error){return json({error:String(error.message||error)},409);}
+      const changed=await env.DB.prepare("UPDATE ludo_rooms SET state_json=?,version=version+1,updated_at=? WHERE code=? AND version=?")
+        .bind(JSON.stringify({game:result.match}),now,code,row.version).run();
+      if(changed.meta?.changes!==1)return json({error:"Another move was saved first; refresh the match"},409);
+      return json({ok:true,game:result.match,captured:result.captured});
+    }
+    if(action==="chat"&&request.method==="GET") {
+      if(!roomMember(state,user.sub))return json({error:"You are not a member of this room"},403);
+      const rows=await env.DB.prepare("SELECT id,user_id AS userId,display_name AS displayName,message,created_at AS createdAt FROM ludo_chat WHERE room_code=? ORDER BY created_at DESC LIMIT 50").bind(code).all();
+      return json({messages:(rows.results||[]).reverse()});
+    }
+    if(action==="chat"&&request.method==="POST") {
+      if(!roomMember(state,user.sub))return json({error:"You are not a member of this room"},403);
+      let body;try{body=await request.json();}catch{return json({error:"Invalid JSON body"},400);}
+      const message=typeof body.message==="string"?body.message.trim().replace(/[<>\u0000-\u001f]/g,"").slice(0,500):"";
+      if(!message)return json({error:"Message must contain 1 to 500 safe characters"},400);
+      const player=(state.lobby?.players||state.game?.players||[]).find(p=>p.uid===user.sub);
+      const id=crypto.randomUUID();
+      await env.DB.prepare("INSERT INTO ludo_chat(id,room_code,user_id,display_name,message,created_at) VALUES(?,?,?,?,?,?)")
+        .bind(id,code,user.sub,safeName(player?.displayName),message,now).run();
+      return json({ok:true,id,createdAt:now},201);
+    }
+    if(!action&&request.method==="GET") {
+      if(!roomMember(state,user.sub))return json({error:"You are not a member of this room"},403);
+      return json({code,hostUid:row.host_uid,visibility:row.visibility,maxPlayers:row.max_players,version:row.version,...state});
+    }
+  }
+  return json({error:"Ludo route not found"},404);
+}
+
 async function handle(request, env) {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/health") {
     return json({ service: "BDM Sports wallet API", status: "online", stage: "wallet-api-ready", databaseConfigured: !!env.DB, firebaseConfigured: !!env.FIREBASE_PROJECT_ID, adminConfigured: !!env.MAIN_ADMIN_UID });
   }
   if (!env.DB) return json({ error: "Wallet database is not configured" }, 503);
+  if (url.pathname.startsWith("/ludo/")) {
+    const user = await authenticate(request, env);
+    return handleLudo(request, env, url, user);
+  }
   if (request.method === "GET" && url.pathname === "/games/history") {
     const user = await authenticate(request, env);
     const [diceRows, reelRows] = await Promise.all([
