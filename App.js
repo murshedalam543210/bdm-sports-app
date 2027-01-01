@@ -47,6 +47,7 @@ export default function App() {
   const [ludoChat, setLudoChat] = useState([]);
   const [ludoMessage, setLudoMessage] = useState('');
   const [ludoBusy, setLudoBusy] = useState(false);
+  const [ludoInvites, setLudoInvites] = useState([]);
 
   const [liveBusy, setLiveBusy] = useState(false);
   useEffect(() => onAuthStateChanged(auth, setUser), []);
@@ -270,6 +271,22 @@ export default function App() {
 
   useEffect(() => {
     if (!user || selectedGame !== 'Ludo') return;
+    const heartbeat = async () => { try { await api('/ludo/presence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName:user.displayName||user.email?.split('@')[0]||'Player',availability:ludoRoom?.game?'BUSY':'AVAILABLE',roomCode:ludoCode||null})}); } catch(e) {} };
+    heartbeat();
+    const presenceTimer=setInterval(heartbeat,30000);
+    return ()=>clearInterval(presenceTimer);
+  }, [user, selectedGame, ludoCode, !!ludoRoom?.game]);
+  useEffect(() => {
+    if (!user || selectedGame !== 'Ludo') return;
+    loadLudoInvites();
+    const inviteTimer=setInterval(loadLudoInvites,10000);
+    return ()=>clearInterval(inviteTimer);
+  }, [user, selectedGame]);
+  async function loadLudoInvites(){try{const d=await api('/ludo/invites');setLudoInvites(d.invites||[]);}catch(e){}}
+  async function ludoInvite(targetUid){if(!ludoCode){setMessage('Create or join a room first.');return;}try{await api('/ludo/invites',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({roomCode:ludoCode,targetUid})});setMessage('Invitation sent.');await loadLudoInvites();}catch(e){setMessage(e.message);}}
+  async function ludoRespondInvite(id,accept){setLudoBusy(true);try{const d=await api('/ludo/invites/'+id+'/'+(accept?'accept':'reject'),{method:'POST'});if(accept){setLudoCode(d.code);setLudoRoom(await api('/ludo/rooms/'+d.code));}await loadLudoInvites();await refreshLudoLobby();}catch(e){setMessage(e.message);}finally{setLudoBusy(false);}}
+  useEffect(() => {
+    if (!user || selectedGame !== 'Ludo') return;
     refreshLudoLobby();
     const lobbyTimer = setInterval(refreshLudoLobby, 15000);
     return () => clearInterval(lobbyTimer);
@@ -358,7 +375,9 @@ export default function App() {
             <TextInput value={ludoCode} onChangeText={setLudoCode} autoCapitalize="characters" placeholder="6-character room code" placeholderTextColor="#888" style={styles.field}/>
             <Pressable disabled={ludoBusy} onPress={()=>ludoJoin()} style={styles.action}><Text style={styles.actionText}>JOIN ROOM</Text></Pressable>
             <View style={styles.row}><Text style={styles.section}>Online players ({ludoOnline.length})</Text><Pressable onPress={refreshLudoLobby}><Text style={styles.gold}>Refresh</Text></Pressable></View>
-            {ludoOnline.map(p=><Text key={p.userId} style={styles.muted}>{p.displayName} • {p.availability}</Text>)}
+            {ludoOnline.map(p=><View key={p.userId} style={styles.row}><Text style={styles.muted}>{p.displayName} • {p.availability}</Text>{!!ludoRoom?.lobby && ludoRoom.lobby.status==='WAITING' && <Pressable onPress={()=>ludoInvite(p.userId)}><Text style={styles.gold}>INVITE</Text></Pressable>}</View>)}
+            <Text style={styles.section}>Friend invitations</Text>
+            {ludoInvites.map(inv=><View key={inv.id} style={styles.tile}><Text style={styles.tileTitle}>{inv.inviterName} invited you • Room {inv.roomCode}</Text>{inv.targetUid===user?.uid && <View style={styles.row}><Pressable onPress={()=>ludoRespondInvite(inv.id,true)}><Text style={styles.gold}>ACCEPT</Text></Pressable><Pressable onPress={()=>ludoRespondInvite(inv.id,false)}><Text style={styles.error}>REJECT</Text></Pressable></View>}</View>)}
             <Text style={styles.section}>Public rooms</Text>
             {ludoRooms.map(r=><Pressable key={r.code} onPress={()=>ludoJoin(r.code)} style={styles.tile}><Text style={styles.tileTitle}>{r.code} • {r.players}/{r.maxPlayers}</Text><Text style={styles.muted}>{r.status}</Text></Pressable>)}
             {!!ludoRoom && <View style={styles.panel}>
