@@ -379,10 +379,6 @@ export default function App() {
             </View>}
           </View>}
           {!!selectedGame && selectedGame !== 'Ludo' && <View style={styles.panel}>
-
-          <Text style={styles.muted}>Choose a game. Bingo Dice and 777 are connected playable games; other games are being developed.</Text>
-          <View style={styles.grid}>{games.map(g => <Tile key={g} title={g} subtitle={g === 'Bingo Dice' || g === '777' ? 'PLAYABLE • Virtual coins' : 'Coming soon'} onPress={() => { setSelectedGame(g); if (g === 'Bingo Dice' || g === '777') loadGameHistory(); }} />)}</View>
-          {!!selectedGame && <View style={styles.panel}>
             <Text style={styles.tileTitle}>{selectedGame}</Text>
             {selectedGame === '777' ? <>
               <Text style={styles.muted}>Three server-rolled symbols (1–7). Gross payouts: 777 = 12×; any other triple = 5×; exactly one matching pair = 2×; all different = 0. Gross payout includes returned stake. All coins are virtual and have no cash value.</Text>
