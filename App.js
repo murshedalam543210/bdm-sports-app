@@ -40,6 +40,7 @@ export default function App() {
   const [liveSourceUrl, setLiveSourceUrl] = useState('');
   const [liveNotes, setLiveNotes] = useState('');
   const [ludoCode, setLudoCode] = useState('');
+  const [ludoMatchSize, setLudoMatchSize] = useState(2);
   const [ludoRoom, setLudoRoom] = useState(null);
   const [ludoOnline, setLudoOnline] = useState([]);
   const [ludoRooms, setLudoRooms] = useState([]);
@@ -287,10 +288,10 @@ export default function App() {
     try { const [online,rooms]=await Promise.all([api('/ludo/online'),api('/ludo/rooms')]);setLudoOnline(online.players||[]);setLudoRooms(rooms.rooms||[]); }
     catch(e){setMessage(e.message);}
   }
-  async function ludoCreate(mode,maxPlayers=2) {
+  async function ludoCreate(mode,maxPlayers=2,visibility='PUBLIC') {
     setLudoBusy(true);setMessage('');
     try {
-      const data=await api('/ludo/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode,maxPlayers,displayName:user?.displayName||user?.email?.split('@')[0]||'Player',visibility:mode==='AI'?'PRIVATE':'PUBLIC'})});
+      const data=await api('/ludo/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode,maxPlayers,displayName:user?.displayName||user?.email?.split('@')[0]||'Player',visibility:mode==='AI'?'PRIVATE':visibility})});
       setLudoCode(data.code);
       if(mode==='AI'){const started=await api('/ludo/rooms/'+data.code+'/start',{method:'POST'});setLudoRoom({code:data.code,...started});}
       else setLudoRoom({code:data.code,lobby:data.room});
@@ -300,7 +301,7 @@ export default function App() {
   async function ludoJoin(code=ludoCode,matchmaking=false) {
     const clean=String(code||'').trim().toUpperCase();setLudoBusy(true);setMessage('');
     try {
-      const data=matchmaking?await api('/ludo/matchmaking',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({maxPlayers:2,displayName:user?.displayName||user?.email?.split('@')[0]||'Player'})}):await api('/ludo/rooms/'+clean+'/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName:user?.displayName||user?.email?.split('@')[0]||'Player'})});
+      const data=matchmaking?await api('/ludo/matchmaking',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({maxPlayers:ludoMatchSize,displayName:user?.displayName||user?.email?.split('@')[0]||'Player'})}):await api('/ludo/rooms/'+clean+'/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName:user?.displayName||user?.email?.split('@')[0]||'Player'})});
       const joinedCode=data.code||clean;setLudoCode(joinedCode);setLudoRoom(await api('/ludo/rooms/'+joinedCode));await refreshLudoLobby();
     }catch(e){setMessage(e.message);}finally{setLudoBusy(false);}
   }
@@ -343,9 +344,16 @@ export default function App() {
             <Text style={styles.tileTitle}>Ludo Royale</Text>
             <Text style={styles.muted}>2 or 4 player rooms, public matchmaking and a computer practice room. Server validates dice and moves. No coins are wagered in this first room build.</Text>
             <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('AI',2)} style={styles.action}><Text style={styles.actionText}>PLAY VS COMPUTER</Text></Pressable>
-            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',2)} style={styles.action}><Text style={styles.actionText}>CREATE 2 PLAYER ROOM</Text></Pressable>
-            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',4)} style={styles.action}><Text style={styles.actionText}>CREATE 4 PLAYER ROOM</Text></Pressable>
-            <Pressable disabled={ludoBusy} onPress={()=>ludoJoin('',true)} style={styles.action}><Text style={styles.actionText}>FIND PUBLIC MATCH</Text></Pressable>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',2)} style={styles.action}><Text style={styles.actionText}>CREATE PUBLIC 2 PLAYER ROOM</Text></Pressable>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',4)} style={styles.action}><Text style={styles.actionText}>CREATE PUBLIC 4 PLAYER ROOM</Text></Pressable>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',2,'PRIVATE')} style={styles.action}><Text style={styles.actionText}>CREATE PRIVATE 2 PLAYER ROOM</Text></Pressable>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',4,'PRIVATE')} style={styles.action}><Text style={styles.actionText}>CREATE PRIVATE 4 PLAYER ROOM</Text></Pressable>
+            <Text style={styles.section}>Matchmaking size</Text>
+            <View style={styles.row}>
+              <Pressable onPress={()=>setLudoMatchSize(2)} style={styles.tile}><Text style={styles.tileTitle}>{ludoMatchSize===2?'✓ ':''}2 PLAYERS</Text></Pressable>
+              <Pressable onPress={()=>setLudoMatchSize(4)} style={styles.tile}><Text style={styles.tileTitle}>{ludoMatchSize===4?'✓ ':''}4 PLAYERS</Text></Pressable>
+            </View>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoJoin('',true)} style={styles.action}><Text style={styles.actionText}>FIND {ludoMatchSize} PLAYER PUBLIC MATCH</Text></Pressable>
             <Text style={styles.section}>Join with room code</Text>
             <TextInput value={ludoCode} onChangeText={setLudoCode} autoCapitalize="characters" placeholder="6-character room code" placeholderTextColor="#888" style={styles.field}/>
             <Pressable disabled={ludoBusy} onPress={()=>ludoJoin()} style={styles.action}><Text style={styles.actionText}>JOIN ROOM</Text></Pressable>
