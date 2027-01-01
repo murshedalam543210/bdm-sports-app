@@ -186,15 +186,12 @@ async function handleLudo(request, env, url, user) {
       if(!state.game||!roomMember(state,user.sub))return json({error:"You are not a member of this active match"},403);
       let body;try{body=await request.json();}catch{return json({error:"Invalid JSON body"},400);}
       let result;try{result=applyMove(state.game,user.sub,Number(body.tokenIndex),now);}catch(error){return json({error:String(error.message||error)},409);}
-      const changed=await env.DB.prepare("UPDATE ludo_rooms SET state_json=?,version=version+1,updated_at=? WHERE code=? AND version=?")
-        .bind(JSON.stringify({game:result.match}),now,code,row.version).run();
-      if(changed.meta?.changes!==1)return json({error:"Another move was saved first; refresh the match"},409);
+      // Apply the player's move and all immediate computer turns in memory,
+      // then persist the complete state with one optimistic-lock update.
       const afterBot=advanceLudoBot(result.match,now);
-      if(afterBot!==result.match) {
-        const saved=await env.DB.prepare("UPDATE ludo_rooms SET state_json=?,version=version+1,updated_at=? WHERE code=? AND version=?")
-          .bind(JSON.stringify({game:afterBot}),now,code,row.version).run();
-        if(saved.meta?.changes!==1)return json({error:"Match changed while computer was moving; refresh the match"},409);
-      }
+      const changed=await env.DB.prepare("UPDATE ludo_rooms SET state_json=?,version=version+1,updated_at=? WHERE code=? AND version=?")
+        .bind(JSON.stringify({game:afterBot}),now,code,row.version).run();
+      if(changed.meta?.changes!==1)return json({error:"Match changed while the move was being saved; refresh the match"},409);
       return json({ok:true,game:afterBot,captured:result.captured});
     }
     if(action==="chat"&&request.method==="GET") {
