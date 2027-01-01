@@ -45,6 +45,45 @@ async function handle(request, env) {
     return json({ service: "BDM Sports wallet API", status: "online", stage: "wallet-api-ready", databaseConfigured: !!env.DB, firebaseConfigured: !!env.FIREBASE_PROJECT_ID, adminConfigured: !!env.MAIN_ADMIN_UID });
   }
   if (!env.DB) return json({ error: "Wallet database is not configured" }, 503);
+  if (request.method === "GET" && url.pathname === "/games/history") {
+    const user = await authenticate(request, env);
+    const rows = await env.DB.prepare("SELECT id, game_key AS gameKey, stake, dice_json AS diceJson, outcome, payout, created_at AS createdAt FROM game_rounds WHERE user_id = ? ORDER BY created_at DESC LIMIT 30").bind(user.sub).all();
+    return json({ rounds: (rows.results || []).map(row => ({ ...row, dice: JSON.parse(row.diceJson) })) });
+  }
+  if (request.method === "POST" && url.pathname === "/games/bingo-dice/play") {
+    const user = await authenticate(request, env);
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
+    const stake = Number(body.stake);
+    const idempotencyKey = request.headers.get("idempotency-key") || "";
+    if (!Number.isSafeInteger(stake) || stake < 10 || stake > 1000) return json({ error: "Stake must be a whole number from 10 to 1,000 virtual coins" }, 400);
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(idempotencyKey)) return json({ error: "A valid idempotency-key header is required" }, 400);
+    const previous = await env.DB.prepare("SELECT id, user_id, stake, dice_json, outcome, payout, created_at FROM game_rounds WHERE idempotency_key = ?").bind(idempotencyKey).first();
+    if (previous) {
+      if (previous.user_id !== user.sub || previous.stake !== stake) return json({ error: "Idempotency key was already used for a different game round" }, 409);
+      const wallet = await env.DB.prepare("SELECT balance FROM wallets WHERE user_id = ?").bind(user.sub).first();
+      return json({ ok: true, replayed: true, round: { id: previous.id, stake, dice: JSON.parse(previous.dice_json), outcome: previous.outcome, payout: previous.payout, balance: wallet?.balance ?? 0, createdAt: previous.created_at } });
+    }
+    await env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(user.sub).run();
+    const dice = Array.from(crypto.getRandomValues(new Uint8Array(3)), value => (value % 6) + 1);
+    const counts = dice.reduce((map, value) => { map[value] = (map[value] || 0) + 1; return map; }, {});
+    const maxCount = Math.max(...Object.values(counts));
+    const outcome = maxCount === 3 ? "TRIPLE" : maxCount === 2 ? "PAIR" : "MISS";
+    const payout = outcome === "TRIPLE" ? stake * 6 : outcome === "PAIR" ? stake * 2 : 0;
+    const id = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    try {
+      await env.DB.prepare("INSERT INTO game_rounds (id, idempotency_key, user_id, game_key, stake, dice_json, outcome, payout, created_at) VALUES (?, ?, ?, 'BINGO_DICE', ?, ?, ?, ?, ?)")
+        .bind(id, idempotencyKey, user.sub, stake, JSON.stringify(dice), outcome, payout, createdAt).run();
+    } catch (error) {
+      const message = String(error && error.message || error);
+      if (message.includes("INSUFFICIENT_FUNDS")) return json({ error: "Not enough available virtual coins for this stake" }, 409);
+      if (message.includes("UNIQUE")) return json({ error: "This game request was already processed; refresh your game history" }, 409);
+      throw error;
+    }
+    const wallet = await env.DB.prepare("SELECT balance FROM wallets WHERE user_id = ?").bind(user.sub).first();
+    return json({ ok: true, round: { id, stake, dice, outcome, payout, balance: wallet.balance, createdAt } });
+  }
   if (request.method === "GET" && url.pathname === "/wallet") {
     const user = await authenticate(request, env);
     await env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(user.sub).run();
