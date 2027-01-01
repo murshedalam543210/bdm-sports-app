@@ -10,6 +10,7 @@ for name in [
     "0003_admin_controlled_referrals.sql",
     "0004_admin_wallet_credit_ledger.sql",
     "0005_admin_controlled_live_broadcasts.sql",
+    "0006_bingo_dice_game.sql",
 ]:
     db.executescript((ROOT / "migrations" / name).read_text())
 
@@ -47,4 +48,39 @@ for sql in ["UPDATE live_broadcast_audit SET action='UPDATED' WHERE id='a1'", "D
 db.execute("""INSERT INTO admin_wallet_credits(id,idempotency_key,admin_uid,amount,created_by,created_at)
 VALUES('c1','admin-credit-001','admin',25,'admin','now')""")
 assert db.execute("SELECT balance FROM wallets WHERE user_id='admin'").fetchone()[0] == 1025
-print("PASS: migrations 0001-0005, pending visibility, verified-only publish, hide/off, immutable audit, admin wallet ledger")
+
+# Bingo Dice: server-recorded outcomes apply the stake and payout exactly once.
+db.execute("INSERT INTO wallets(user_id,balance) VALUES('bingo-player',100)")
+db.execute("""INSERT INTO game_rounds
+(id,idempotency_key,user_id,game_key,stake,dice_json,outcome,payout,created_at)
+VALUES('g1','bingo-idem-0001','bingo-player','BINGO_DICE',10,'[4,4,4]','TRIPLE',60,'now')""")
+assert db.execute("SELECT balance FROM wallets WHERE user_id='bingo-player'").fetchone()[0] == 150
+# A duplicate idempotency key cannot create a second round or pay twice.
+try:
+    db.execute("""INSERT INTO game_rounds
+    (id,idempotency_key,user_id,game_key,stake,dice_json,outcome,payout,created_at)
+    VALUES('g2','bingo-idem-0001','bingo-player','BINGO_DICE',10,'[4,4,4]','TRIPLE',60,'now')""")
+    raise AssertionError("Duplicate game request was accepted")
+except sqlite3.IntegrityError:
+    pass
+assert db.execute("SELECT COUNT(*) FROM game_rounds WHERE user_id='bingo-player'").fetchone()[0] == 1
+assert db.execute("SELECT balance FROM wallets WHERE user_id='bingo-player'").fetchone()[0] == 150
+# Insufficient funds cannot create a round or debit the wallet.
+db.execute("INSERT INTO wallets(user_id,balance) VALUES('low-player',5)")
+try:
+    db.execute("""INSERT INTO game_rounds
+    (id,idempotency_key,user_id,game_key,stake,dice_json,outcome,payout,created_at)
+    VALUES('g3','bingo-idem-0002','low-player','BINGO_DICE',10,'[1,2,3]','MISS',0,'now')""")
+    raise AssertionError("Insufficient-funds game round was accepted")
+except sqlite3.IntegrityError as error:
+    assert "INSUFFICIENT_FUNDS" in str(error)
+assert db.execute("SELECT balance FROM wallets WHERE user_id='low-player'").fetchone()[0] == 5
+assert db.execute("SELECT COUNT(*) FROM game_rounds WHERE user_id='low-player'").fetchone()[0] == 0
+# Historical outcomes cannot be rewritten or deleted.
+for sql in ["UPDATE game_rounds SET payout=0 WHERE id='g1'", "DELETE FROM game_rounds WHERE id='g1'"]:
+    try:
+        db.execute(sql)
+        raise AssertionError("Game history mutation unexpectedly succeeded")
+    except sqlite3.IntegrityError:
+        pass
+print("PASS: migrations 0001-0006, verified-only broadcast publish, immutable audit, admin credit ledger, Bingo Dice atomic payout, duplicate protection, insufficient-funds rejection and immutable game history")
