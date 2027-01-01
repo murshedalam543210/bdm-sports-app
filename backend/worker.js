@@ -65,7 +65,17 @@ async function handle(request, env) {
       return json({ ok: true, replayed: true, round: { id: previous.id, stake, dice: JSON.parse(previous.dice_json), outcome: previous.outcome, payout: previous.payout, balance: wallet?.balance ?? 0, createdAt: previous.created_at } });
     }
     await env.DB.prepare("INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)").bind(user.sub).run();
-    const dice = Array.from(crypto.getRandomValues(new Uint8Array(3)), value => (value % 6) + 1);
+    // Rejection sampling avoids the modulo bias of byte % 6 (256 is not divisible by 6).
+    const secureDie = () => {
+      let value = 255;
+      while (value >= 252) {
+        const sample = new Uint8Array(1);
+        crypto.getRandomValues(sample);
+        value = sample[0];
+      }
+      return (value % 6) + 1;
+    };
+    const dice = [secureDie(), secureDie(), secureDie()];
     const counts = dice.reduce((map, value) => { map[value] = (map[value] || 0) + 1; return map; }, {});
     const maxCount = Math.max(...Object.values(counts));
     const outcome = maxCount === 3 ? "TRIPLE" : maxCount === 2 ? "PAIR" : "MISS";
