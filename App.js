@@ -8,6 +8,39 @@ const games = ['Ludo', 'Pool', 'Jhandi Munda', 'Aviator', '777', 'Jackpot', 'Bin
 const tabs = ['Home', 'Games', 'Scores', 'Watch', 'Wallet', 'Referral'];
 function Tile({ title, subtitle, onPress }) { return <Pressable onPress={onPress} style={styles.tile}><Text style={styles.tileTitle}>{title}</Text>{!!subtitle && <Text style={styles.muted}>{subtitle}</Text>}</Pressable>; }
 
+const LUDO_COLORS = { RED:'#D94B4B', GREEN:'#36A66A', YELLOW:'#E8B84B', BLUE:'#4388D8' };
+const LUDO_TRACK = Array.from({length:52},(_,i)=> {
+  const side=Math.floor(i/13), step=i%13;
+  if(side===0)return [0,1+step];
+  if(side===1)return [1+step,14];
+  if(side===2)return [14,13-step];
+  return [13-step,0];
+});
+function LudoBoard({game,userUid,onTokenPress}) {
+  if(!game?.players?.length)return null;
+  const cells=Array.from({length:15},()=>Array.from({length:15},()=>[]));
+  LUDO_TRACK.forEach(([r,c],i)=>cells[r][c].push({label:'',color:i%13===0?LUDO_COLORS.RED:'#777'}));
+  const homes=[[0,0],[0,9],[9,9],[9,0]];
+  const colorOrder=['RED','GREEN','YELLOW','BLUE'];
+  game.players.forEach((p,pi)=>{
+    const color=LUDO_COLORS[p.color]||LUDO_COLORS[colorOrder[pi]];
+    p.tokens.forEach((pos,ti)=>{
+      let r,c;
+      if(pos===-1){const h=homes[colorOrder.indexOf(p.color)]||homes[pi];r=h[0]+1+(ti>>1)*2;c=h[1]+1+(ti%2)*2;}
+      else if(pos>=58){r=7;c=7;}
+      else {const idx=(p.startOffset+pos)%52;[r,c]=LUDO_TRACK[idx];}
+      cells[r][c].push({player:p,pi,ti,color,active:p.uid===userUid&&game.currentPlayer===pi&&game.phase==='MOVE'});
+    });
+  });
+  return <View style={{backgroundColor:'#171717',padding:4,borderRadius:12}}>
+    {cells.map((row,r)=><View key={r} style={{flexDirection:'row'}}>
+      {row.map((items,c)=><View key={c} style={{width:'6.666%',aspectRatio:1,backgroundColor:items[0]?.color||'#292929',borderWidth:0.5,borderColor:'#555',alignItems:'center',justifyContent:'center'}}>
+        {items.map((item,k)=>item.player?<Pressable key={k} disabled={!item.active} onPress={()=>onTokenPress(item.ti)} style={{width:'90%',height:'90%',borderRadius:20,backgroundColor:item.color,borderWidth:item.active?2:0,borderColor:'#fff',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:8,color:'#111',fontWeight:'bold'}}>{item.ti+1}</Text></Pressable>:null)}
+      </View>)}
+    </View>)}
+  </View>;
+}
+
 export default function App() {
   const [tab, setTab] = useState('Home');
   const [selectedGame, setSelectedGame] = useState('');
@@ -40,12 +73,14 @@ export default function App() {
   const [liveSourceUrl, setLiveSourceUrl] = useState('');
   const [liveNotes, setLiveNotes] = useState('');
   const [ludoCode, setLudoCode] = useState('');
+  const [ludoMatchSize, setLudoMatchSize] = useState(2);
   const [ludoRoom, setLudoRoom] = useState(null);
   const [ludoOnline, setLudoOnline] = useState([]);
   const [ludoRooms, setLudoRooms] = useState([]);
   const [ludoChat, setLudoChat] = useState([]);
   const [ludoMessage, setLudoMessage] = useState('');
   const [ludoBusy, setLudoBusy] = useState(false);
+  const [ludoInvites, setLudoInvites] = useState([]);
 
   const [liveBusy, setLiveBusy] = useState(false);
   useEffect(() => onAuthStateChanged(auth, setUser), []);
@@ -269,6 +304,22 @@ export default function App() {
 
   useEffect(() => {
     if (!user || selectedGame !== 'Ludo') return;
+    const heartbeat = async () => { try { await api('/ludo/presence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName:user.displayName||user.email?.split('@')[0]||'Player',availability:ludoRoom?.game?'BUSY':'AVAILABLE',roomCode:ludoCode||null})}); } catch(e) {} };
+    heartbeat();
+    const presenceTimer=setInterval(heartbeat,30000);
+    return ()=>clearInterval(presenceTimer);
+  }, [user, selectedGame, ludoCode, !!ludoRoom?.game]);
+  useEffect(() => {
+    if (!user || selectedGame !== 'Ludo') return;
+    loadLudoInvites();
+    const inviteTimer=setInterval(loadLudoInvites,10000);
+    return ()=>clearInterval(inviteTimer);
+  }, [user, selectedGame]);
+  async function loadLudoInvites(){try{const d=await api('/ludo/invites');setLudoInvites(d.invites||[]);}catch(e){}}
+  async function ludoInvite(targetUid){if(!ludoCode){setMessage('Create or join a room first.');return;}try{await api('/ludo/invites',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({roomCode:ludoCode,targetUid})});setMessage('Invitation sent.');await loadLudoInvites();}catch(e){setMessage(e.message);}}
+  async function ludoRespondInvite(id,accept){setLudoBusy(true);try{const d=await api('/ludo/invites/'+id+'/'+(accept?'accept':'reject'),{method:'POST'});if(accept){setLudoCode(d.code);setLudoRoom(await api('/ludo/rooms/'+d.code));}await loadLudoInvites();await refreshLudoLobby();}catch(e){setMessage(e.message);}finally{setLudoBusy(false);}}
+  useEffect(() => {
+    if (!user || selectedGame !== 'Ludo') return;
     refreshLudoLobby();
     const lobbyTimer = setInterval(refreshLudoLobby, 15000);
     return () => clearInterval(lobbyTimer);
@@ -287,10 +338,10 @@ export default function App() {
     try { const [online,rooms]=await Promise.all([api('/ludo/online'),api('/ludo/rooms')]);setLudoOnline(online.players||[]);setLudoRooms(rooms.rooms||[]); }
     catch(e){setMessage(e.message);}
   }
-  async function ludoCreate(mode,maxPlayers=2) {
+  async function ludoCreate(mode,maxPlayers=2,visibility='PUBLIC') {
     setLudoBusy(true);setMessage('');
     try {
-      const data=await api('/ludo/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode,maxPlayers,displayName:user?.displayName||user?.email?.split('@')[0]||'Player',visibility:mode==='AI'?'PRIVATE':'PUBLIC'})});
+      const data=await api('/ludo/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode,maxPlayers,displayName:user?.displayName||user?.email?.split('@')[0]||'Player',visibility:mode==='AI'?'PRIVATE':visibility})});
       setLudoCode(data.code);
       if(mode==='AI'){const started=await api('/ludo/rooms/'+data.code+'/start',{method:'POST'});setLudoRoom({code:data.code,...started});}
       else setLudoRoom({code:data.code,lobby:data.room});
@@ -300,7 +351,7 @@ export default function App() {
   async function ludoJoin(code=ludoCode,matchmaking=false) {
     const clean=String(code||'').trim().toUpperCase();setLudoBusy(true);setMessage('');
     try {
-      const data=matchmaking?await api('/ludo/matchmaking',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({maxPlayers:2,displayName:user?.displayName||user?.email?.split('@')[0]||'Player'})}):await api('/ludo/rooms/'+clean+'/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName:user?.displayName||user?.email?.split('@')[0]||'Player'})});
+      const data=matchmaking?await api('/ludo/matchmaking',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({maxPlayers:ludoMatchSize,displayName:user?.displayName||user?.email?.split('@')[0]||'Player'})}):await api('/ludo/rooms/'+clean+'/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName:user?.displayName||user?.email?.split('@')[0]||'Player'})});
       const joinedCode=data.code||clean;setLudoCode(joinedCode);setLudoRoom(await api('/ludo/rooms/'+joinedCode));await refreshLudoLobby();
     }catch(e){setMessage(e.message);}finally{setLudoBusy(false);}
   }
@@ -343,14 +394,23 @@ export default function App() {
             <Text style={styles.tileTitle}>Ludo Royale</Text>
             <Text style={styles.muted}>2 or 4 player rooms, public matchmaking and a computer practice room. Server validates dice and moves. No coins are wagered in this first room build.</Text>
             <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('AI',2)} style={styles.action}><Text style={styles.actionText}>PLAY VS COMPUTER</Text></Pressable>
-            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',2)} style={styles.action}><Text style={styles.actionText}>CREATE 2 PLAYER ROOM</Text></Pressable>
-            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',4)} style={styles.action}><Text style={styles.actionText}>CREATE 4 PLAYER ROOM</Text></Pressable>
-            <Pressable disabled={ludoBusy} onPress={()=>ludoJoin('',true)} style={styles.action}><Text style={styles.actionText}>FIND PUBLIC MATCH</Text></Pressable>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',2)} style={styles.action}><Text style={styles.actionText}>CREATE PUBLIC 2 PLAYER ROOM</Text></Pressable>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',4)} style={styles.action}><Text style={styles.actionText}>CREATE PUBLIC 4 PLAYER ROOM</Text></Pressable>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',2,'PRIVATE')} style={styles.action}><Text style={styles.actionText}>CREATE PRIVATE 2 PLAYER ROOM</Text></Pressable>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',4,'PRIVATE')} style={styles.action}><Text style={styles.actionText}>CREATE PRIVATE 4 PLAYER ROOM</Text></Pressable>
+            <Text style={styles.section}>Matchmaking size</Text>
+            <View style={styles.row}>
+              <Pressable onPress={()=>setLudoMatchSize(2)} style={styles.tile}><Text style={styles.tileTitle}>{ludoMatchSize===2?'✓ ':''}2 PLAYERS</Text></Pressable>
+              <Pressable onPress={()=>setLudoMatchSize(4)} style={styles.tile}><Text style={styles.tileTitle}>{ludoMatchSize===4?'✓ ':''}4 PLAYERS</Text></Pressable>
+            </View>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoJoin('',true)} style={styles.action}><Text style={styles.actionText}>FIND {ludoMatchSize} PLAYER PUBLIC MATCH</Text></Pressable>
             <Text style={styles.section}>Join with room code</Text>
             <TextInput value={ludoCode} onChangeText={setLudoCode} autoCapitalize="characters" placeholder="6-character room code" placeholderTextColor="#888" style={styles.field}/>
             <Pressable disabled={ludoBusy} onPress={()=>ludoJoin()} style={styles.action}><Text style={styles.actionText}>JOIN ROOM</Text></Pressable>
             <View style={styles.row}><Text style={styles.section}>Online players ({ludoOnline.length})</Text><Pressable onPress={refreshLudoLobby}><Text style={styles.gold}>Refresh</Text></Pressable></View>
-            {ludoOnline.map(p=><Text key={p.userId} style={styles.muted}>{p.displayName} • {p.availability}</Text>)}
+            {ludoOnline.map(p=><View key={p.userId} style={styles.row}><Text style={styles.muted}>{p.displayName} • {p.availability}</Text>{!!ludoRoom?.lobby && ludoRoom.lobby.status==='WAITING' && <Pressable onPress={()=>ludoInvite(p.userId)}><Text style={styles.gold}>INVITE</Text></Pressable>}</View>)}
+            <Text style={styles.section}>Friend invitations</Text>
+            {ludoInvites.map(inv=><View key={inv.id} style={styles.tile}><Text style={styles.tileTitle}>{inv.inviterName} invited you • Room {inv.roomCode}</Text>{inv.targetUid===user?.uid && <View style={styles.row}><Pressable onPress={()=>ludoRespondInvite(inv.id,true)}><Text style={styles.gold}>ACCEPT</Text></Pressable><Pressable onPress={()=>ludoRespondInvite(inv.id,false)}><Text style={styles.error}>REJECT</Text></Pressable></View>}</View>)}
             <Text style={styles.section}>Public rooms</Text>
             {ludoRooms.map(r=><Pressable key={r.code} onPress={()=>ludoJoin(r.code)} style={styles.tile}><Text style={styles.tileTitle}>{r.code} • {r.players}/{r.maxPlayers}</Text><Text style={styles.muted}>{r.status}</Text></Pressable>)}
             {!!ludoRoom && <View style={styles.panel}>
@@ -364,6 +424,7 @@ export default function App() {
               {!!ludoRoom.game && <>
                 <Text style={styles.section}>{ludoRoom.game.status} • {ludoRoom.game.phase}</Text>
                 {(ludoRoom.game.players||[]).map((p,i)=><View key={p.uid} style={styles.tile}><Text style={styles.tileTitle}>{p.displayName} • {p.color}</Text><Text style={styles.muted}>Tokens: {p.tokens.map(v=>v===-1?'Y':v===58?'✓':String(v)).join(' • ')}</Text>{p.uid===user?.uid&&ludoRoom.game.currentPlayer===i&&<Text style={styles.gold}>YOUR TURN</Text>}</View>)}
+                <LudoBoard game={ludoRoom.game} userUid={user?.uid} onTokenPress={ludoMove}/>
                 {ludoRoom.game.status==='COMPLETED' ? <Text style={styles.balance}>Winner: {ludoRoom.game.players.find(p=>p.uid===ludoRoom.game.winnerUid)?.displayName}</Text> : ludoRoom.game.players[ludoRoom.game.currentPlayer]?.uid===user?.uid ? <>
                   {ludoRoom.game.phase==='ROLL' ? <Pressable disabled={ludoBusy} onPress={ludoRoll} style={styles.action}><Text style={styles.actionText}>ROLL DICE</Text></Pressable> : <>
                     <Text style={styles.gold}>Dice: {ludoRoom.game.diceValue} • Choose token</Text>
