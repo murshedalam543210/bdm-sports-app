@@ -201,6 +201,30 @@ export default function App() {
     } catch (e) { setMessage(e.message); }
   }
 
+  async function play777() {
+    const stake = Number(gameStake);
+    if (!Number.isSafeInteger(stake) || stake < 10 || stake > 1000) {
+      setMessage('Stake must be a whole number from 10 to 1,000 coins.');
+      return;
+    }
+    setGameBusy(true); setMessage(''); setLastGameRound(null);
+    try {
+      const data = await api('/games/777/play', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': 'reels_' + user.uid + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9)
+        },
+        body: JSON.stringify({ stake })
+      });
+      setLastGameRound({ ...data.round, dice: data.round.reels });
+      setWallet(current => current ? { ...current, balance: data.round.balance } : current);
+      await loadGameHistory();
+      setMessage(data.round.outcome === 'JACKPOT_777' ? '777 JACKPOT! 12× gross payout.' : data.round.outcome === 'TRIPLE' ? 'TRIPLE! 5× gross payout.' : data.round.outcome === 'PAIR' ? 'PAIR! 2× gross payout.' : 'No match this round.');
+    } catch (e) { setMessage(e.message); }
+    finally { setGameBusy(false); }
+  }
+
   async function playBingoDice() {
     const stake = Number(gameStake);
     if (!Number.isSafeInteger(stake) || stake < 10 || stake > 1000) {
@@ -252,11 +276,23 @@ export default function App() {
         <Text style={styles.heading}>{heading}</Text>
         {tab === 'Home' && <><View style={styles.hero}><Text style={styles.heroEyebrow}>YOUR DAILY SPORTS HUB</Text><Text style={styles.heroTitle}>Play smart. Follow every match.</Text><Text style={styles.muted}>Scores, games and community in one place.</Text></View><Text style={styles.section}>Explore</Text><View style={styles.grid}><Tile title="Gaming Lounge" subtitle="9 games" onPress={() => setTab('Games')} /><Tile title="Live Scores" subtitle="Cricket & Football" onPress={() => setTab('Scores')} /><Tile title="Watch Hub" subtitle="Official links only" onPress={() => setTab('Watch')} /><Tile title="Virtual Wallet" subtitle="Coin activity" onPress={() => setTab('Wallet')} /></View><Text style={styles.notice}>Virtual coins only • No real money • No cash-out</Text></>}
         {tab === 'Games' && <>
-          <Text style={styles.muted}>Choose a game. Bingo Dice is the first connected playable game; other games are being developed.</Text>
-          <View style={styles.grid}>{games.map(g => <Tile key={g} title={g} subtitle={g === 'Bingo Dice' ? 'PLAYABLE • Virtual coins' : 'Coming soon'} onPress={() => { setSelectedGame(g); if (g === 'Bingo Dice') loadGameHistory(); }} />)}</View>
+          <Text style={styles.muted}>Choose a game. Bingo Dice and 777 are connected playable games; other games are being developed.</Text>
+          <View style={styles.grid}>{games.map(g => <Tile key={g} title={g} subtitle={g === 'Bingo Dice' || g === '777' ? 'PLAYABLE • Virtual coins' : 'Coming soon'} onPress={() => { setSelectedGame(g); if (g === 'Bingo Dice' || g === '777') loadGameHistory(); }} />)}</View>
           {!!selectedGame && <View style={styles.panel}>
             <Text style={styles.tileTitle}>{selectedGame}</Text>
-            {selectedGame === 'Bingo Dice' ? <>
+            {selectedGame === '777' ? <>
+              <Text style={styles.muted}>Three server-rolled symbols (1–7). Gross payouts: 777 = 12×; any other triple = 5×; exactly one matching pair = 2×; all different = 0. Gross payout includes returned stake. All coins are virtual and have no cash value.</Text>
+              <Text style={styles.muted}>Available wallet: {Number(wallet?.balance || 0).toLocaleString()} coins</Text>
+              <TextInput value={gameStake} onChangeText={setGameStake} placeholder="Stake (10–1,000 coins)" placeholderTextColor="#888" keyboardType="number-pad" style={styles.field}/>
+              <Pressable disabled={gameBusy} onPress={play777} style={styles.action}><Text style={styles.actionText}>{gameBusy ? 'Spinning…' : 'SPIN 777'}</Text></Pressable>
+              {!!lastGameRound && <View style={styles.panel}>
+                <Text style={styles.tileTitle}>Reels: {lastGameRound.dice.join('  •  ')}</Text>
+                <Text style={styles.muted}>Result: {lastGameRound.outcome} • Stake: {lastGameRound.stake} • Gross payout: {lastGameRound.payout}</Text>
+                <Text style={styles.balance}>Balance: {Number(lastGameRound.balance).toLocaleString()}</Text>
+              </View>}
+              <Text style={styles.section}>Your recent rounds</Text>
+              {gameRounds.length ? gameRounds.slice(0,10).map(round => <Text key={round.id} style={styles.muted}>{round.gameKey} • {round.outcome} • Stake {round.stake} • Payout {round.payout} • {round.createdAt}</Text>) : <Text style={styles.muted}>No rounds played yet.</Text>}
+            </> : selectedGame === 'Bingo Dice' ? <>
               <Text style={styles.muted}>Three dice are rolled by the secure server using unbiased cryptographic sampling. Gross payout: Triple (3 matching) = 6× stake; Pair (exactly 2 matching) = 2×; all different = 0. Odds: Triple 6/216 (2.78%); Pair 90/216 (41.67%); all different 120/216 (55.56%). Gross payout includes the returned stake. All coins are virtual; no cash value.</Text>
               <Text style={styles.muted}>Available wallet: {Number(wallet?.balance || 0).toLocaleString()} coins</Text>
               <TextInput value={gameStake} onChangeText={setGameStake} placeholder="Stake (10–1,000 coins)" placeholderTextColor="#888" keyboardType="number-pad" style={styles.field}/>
@@ -267,7 +303,7 @@ export default function App() {
                 <Text style={styles.balance}>Balance: {Number(lastGameRound.balance).toLocaleString()}</Text>
               </View>}
               <Text style={styles.section}>Your recent rounds</Text>
-              {gameRounds.length ? gameRounds.slice(0,10).map(round => <Text key={round.id} style={styles.muted}>{round.outcome} • Dice {round.dice.join('-')} • Stake {round.stake} • Payout {round.payout} • {round.createdAt}</Text>) : <Text style={styles.muted}>No rounds played yet.</Text>}
+              {gameRounds.length ? gameRounds.slice(0,10).map(round => <Text key={round.id} style={styles.muted}>{round.gameKey} • {round.outcome} • Result {round.result.join('-')} • Stake {round.stake} • Payout {round.payout} • {round.createdAt}</Text>) : <Text style={styles.muted}>No rounds played yet.</Text>}
             </> : <Text style={styles.muted}>This game is not playable yet. It will be enabled after its gameplay and server-side wallet tests are complete.</Text>}
             <Pressable onPress={() => setSelectedGame('')}><Text style={styles.gold}>Close</Text></Pressable>
           </View>}
