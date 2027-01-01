@@ -39,6 +39,14 @@ export default function App() {
   const [liveSourceName, setLiveSourceName] = useState('');
   const [liveSourceUrl, setLiveSourceUrl] = useState('');
   const [liveNotes, setLiveNotes] = useState('');
+  const [ludoCode, setLudoCode] = useState('');
+  const [ludoRoom, setLudoRoom] = useState(null);
+  const [ludoOnline, setLudoOnline] = useState([]);
+  const [ludoRooms, setLudoRooms] = useState([]);
+  const [ludoChat, setLudoChat] = useState([]);
+  const [ludoMessage, setLudoMessage] = useState('');
+  const [ludoBusy, setLudoBusy] = useState(false);
+
   const [liveBusy, setLiveBusy] = useState(false);
   useEffect(() => onAuthStateChanged(auth, setUser), []);
   useEffect(() => { if (user && WALLET_API) loadReferral(); else setReferral(null); }, [user]);
@@ -249,6 +257,34 @@ export default function App() {
     finally { setGameBusy(false); }
   }
 
+
+  async function refreshLudoLobby() {
+    try { const [online,rooms]=await Promise.all([api('/ludo/online'),api('/ludo/rooms')]);setLudoOnline(online.players||[]);setLudoRooms(rooms.rooms||[]); }
+    catch(e){setMessage(e.message);}
+  }
+  async function ludoCreate(mode,maxPlayers=2) {
+    setLudoBusy(true);setMessage('');
+    try {
+      const data=await api('/ludo/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode,maxPlayers,displayName:user?.displayName||user?.email?.split('@')[0]||'Player',visibility:mode==='AI'?'PRIVATE':'PUBLIC'})});
+      setLudoCode(data.code);
+      if(mode==='AI'){const started=await api('/ludo/rooms/'+data.code+'/start',{method:'POST'});setLudoRoom({code:data.code,...started});}
+      else setLudoRoom({code:data.code,lobby:data.room});
+      await refreshLudoLobby();
+    }catch(e){setMessage(e.message);}finally{setLudoBusy(false);}
+  }
+  async function ludoJoin(code=ludoCode,matchmaking=false) {
+    const clean=String(code||'').trim().toUpperCase();setLudoBusy(true);setMessage('');
+    try {
+      const data=matchmaking?await api('/ludo/matchmaking',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({maxPlayers:2,displayName:user?.displayName||user?.email?.split('@')[0]||'Player'})}):await api('/ludo/rooms/'+clean+'/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName:user?.displayName||user?.email?.split('@')[0]||'Player'})});
+      const joinedCode=data.code||clean;setLudoCode(joinedCode);setLudoRoom(await api('/ludo/rooms/'+joinedCode));await refreshLudoLobby();
+    }catch(e){setMessage(e.message);}finally{setLudoBusy(false);}
+  }
+  async function ludoRefreshRoom(){if(!ludoCode)return;try{setLudoRoom(await api('/ludo/rooms/'+ludoCode));}catch(e){setMessage(e.message);}}
+  async function ludoStart(){setLudoBusy(true);try{const d=await api('/ludo/rooms/'+ludoCode+'/start',{method:'POST'});setLudoRoom({code:ludoCode,...d});}catch(e){setMessage(e.message);}finally{setLudoBusy(false);}}
+  async function ludoRoll(){setLudoBusy(true);try{const d=await api('/ludo/rooms/'+ludoCode+'/roll',{method:'POST'});setLudoRoom(v=>({...v,game:d.game}));}catch(e){setMessage(e.message);await ludoRefreshRoom();}finally{setLudoBusy(false);}}
+  async function ludoMove(tokenIndex){setLudoBusy(true);try{const d=await api('/ludo/rooms/'+ludoCode+'/move',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tokenIndex})});setLudoRoom(v=>({...v,game:d.game}));}catch(e){setMessage(e.message);await ludoRefreshRoom();}finally{setLudoBusy(false);}}
+  async function ludoLoadChat(){if(!ludoCode)return;try{const d=await api('/ludo/rooms/'+ludoCode+'/chat');setLudoChat(d.messages||[]);}catch(e){setMessage(e.message);}}
+  async function ludoSendChat(){const message=ludoMessage.trim();if(!message||!ludoCode)return;try{await api('/ludo/rooms/'+ludoCode+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})});setLudoMessage('');await ludoLoadChat();}catch(e){setMessage(e.message);}}
   async function authenticate(create) {
     setBusy(true); setMessage('');
     try {
@@ -276,6 +312,49 @@ export default function App() {
         <Text style={styles.heading}>{heading}</Text>
         {tab === 'Home' && <><View style={styles.hero}><Text style={styles.heroEyebrow}>YOUR DAILY SPORTS HUB</Text><Text style={styles.heroTitle}>Play smart. Follow every match.</Text><Text style={styles.muted}>Scores, games and community in one place.</Text></View><Text style={styles.section}>Explore</Text><View style={styles.grid}><Tile title="Gaming Lounge" subtitle="9 games" onPress={() => setTab('Games')} /><Tile title="Live Scores" subtitle="Cricket & Football" onPress={() => setTab('Scores')} /><Tile title="Watch Hub" subtitle="Official links only" onPress={() => setTab('Watch')} /><Tile title="Virtual Wallet" subtitle="Coin activity" onPress={() => setTab('Wallet')} /></View><Text style={styles.notice}>Virtual coins only • No real money • No cash-out</Text></>}
         {tab === 'Games' && <>
+          <Text style={styles.muted}>Choose a game. Ludo rooms and Bingo Dice/777 server games are connected; other games are being developed.</Text>
+          <View style={styles.grid}>{games.map(g => <Tile key={g} title={g} subtitle={g === 'Bingo Dice' || g === '777' ? 'PLAYABLE • Virtual coins' : g === 'Ludo' ? 'ROOMS • MULTIPLAYER + AI' : 'Coming soon'} onPress={() => { setSelectedGame(g); if (g === 'Bingo Dice' || g === '777') loadGameHistory(); if (g === 'Ludo') { setLudoRoom(null); refreshLudoLobby(); } }} />)}</View>
+          {selectedGame === 'Ludo' && <View style={styles.panel}>
+            <Text style={styles.tileTitle}>Ludo Royale</Text>
+            <Text style={styles.muted}>2 or 4 player rooms, public matchmaking and a computer practice room. Server validates dice and moves. No coins are wagered in this first room build.</Text>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('AI',2)} style={styles.action}><Text style={styles.actionText}>PLAY VS COMPUTER</Text></Pressable>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',2)} style={styles.action}><Text style={styles.actionText}>CREATE 2 PLAYER ROOM</Text></Pressable>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoCreate('HUMAN',4)} style={styles.action}><Text style={styles.actionText}>CREATE 4 PLAYER ROOM</Text></Pressable>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoJoin('',true)} style={styles.action}><Text style={styles.actionText}>FIND PUBLIC MATCH</Text></Pressable>
+            <Text style={styles.section}>Join with room code</Text>
+            <TextInput value={ludoCode} onChangeText={setLudoCode} autoCapitalize="characters" placeholder="6-character room code" placeholderTextColor="#888" style={styles.field}/>
+            <Pressable disabled={ludoBusy} onPress={()=>ludoJoin()} style={styles.action}><Text style={styles.actionText}>JOIN ROOM</Text></Pressable>
+            <View style={styles.row}><Text style={styles.section}>Online players ({ludoOnline.length})</Text><Pressable onPress={refreshLudoLobby}><Text style={styles.gold}>Refresh</Text></Pressable></View>
+            {ludoOnline.map(p=><Text key={p.userId} style={styles.muted}>{p.displayName} • {p.availability}</Text>)}
+            <Text style={styles.section}>Public rooms</Text>
+            {ludoRooms.map(r=><Pressable key={r.code} onPress={()=>ludoJoin(r.code)} style={styles.tile}><Text style={styles.tileTitle}>{r.code} • {r.players}/{r.maxPlayers}</Text><Text style={styles.muted}>{r.status}</Text></Pressable>)}
+            {!!ludoRoom && <View style={styles.panel}>
+              <Text style={styles.tileTitle}>Room {ludoCode}</Text>
+              <Text style={styles.muted}>{ludoRoom.game?'Match in progress':'Waiting room'} • Share this code with friends</Text>
+              <Pressable onPress={ludoRefreshRoom} style={styles.action}><Text style={styles.actionText}>REFRESH ROOM</Text></Pressable>
+              {!ludoRoom.game && <>
+                {(ludoRoom.lobby?.players||[]).map(p=><Text key={p.uid} style={styles.muted}>{p.displayName} • {p.kind}</Text>)}
+                <Pressable disabled={ludoBusy} onPress={ludoStart} style={styles.action}><Text style={styles.actionText}>START MATCH</Text></Pressable>
+              </>}
+              {!!ludoRoom.game && <>
+                <Text style={styles.section}>{ludoRoom.game.status} • {ludoRoom.game.phase}</Text>
+                {(ludoRoom.game.players||[]).map((p,i)=><View key={p.uid} style={styles.tile}><Text style={styles.tileTitle}>{p.displayName} • {p.color}</Text><Text style={styles.muted}>Tokens: {p.tokens.map(v=>v===-1?'Y':v===58?'✓':String(v)).join(' • ')}</Text>{p.uid===user?.uid&&ludoRoom.game.currentPlayer===i&&<Text style={styles.gold}>YOUR TURN</Text>}</View>)}
+                {ludoRoom.game.status==='COMPLETED' ? <Text style={styles.balance}>Winner: {ludoRoom.game.players.find(p=>p.uid===ludoRoom.game.winnerUid)?.displayName}</Text> : ludoRoom.game.players[ludoRoom.game.currentPlayer]?.uid===user?.uid ? <>
+                  {ludoRoom.game.phase==='ROLL' ? <Pressable disabled={ludoBusy} onPress={ludoRoll} style={styles.action}><Text style={styles.actionText}>ROLL DICE</Text></Pressable> : <>
+                    <Text style={styles.gold}>Dice: {ludoRoom.game.diceValue} • Choose token</Text>
+                    {ludoRoom.game.players[ludoRoom.game.currentPlayer].tokens.map((v,i)=><Pressable key={i} onPress={()=>ludoMove(i)} style={styles.tile}><Text style={styles.tileTitle}>Move token {i+1} ({v===-1?'Yard':v})</Text></Pressable>)}
+                  </>}
+                </> : <Text style={styles.muted}>Waiting for {ludoRoom.game.players[ludoRoom.game.currentPlayer]?.displayName}.</Text>}
+                <Text style={styles.section}>Room chat</Text>
+                <Pressable onPress={ludoLoadChat}><Text style={styles.gold}>Refresh chat</Text></Pressable>
+                {ludoChat.map(m=><Text key={m.id} style={styles.muted}>{m.displayName}: {m.message}</Text>)}
+                <TextInput value={ludoMessage} onChangeText={setLudoMessage} placeholder="Room message (max 500)" placeholderTextColor="#888" style={styles.field}/>
+                <Pressable onPress={ludoSendChat} style={styles.action}><Text style={styles.actionText}>SEND MESSAGE</Text></Pressable>
+              </>}
+            </View>}
+          </View>}
+          {!!selectedGame && selectedGame !== 'Ludo' && <View style={styles.panel}>
+
           <Text style={styles.muted}>Choose a game. Bingo Dice and 777 are connected playable games; other games are being developed.</Text>
           <View style={styles.grid}>{games.map(g => <Tile key={g} title={g} subtitle={g === 'Bingo Dice' || g === '777' ? 'PLAYABLE • Virtual coins' : 'Coming soon'} onPress={() => { setSelectedGame(g); if (g === 'Bingo Dice' || g === '777') loadGameHistory(); }} />)}</View>
           {!!selectedGame && <View style={styles.panel}>
@@ -364,5 +443,5 @@ export default function App() {
   </SafeAreaView>;
 }
 const styles = StyleSheet.create({
- safe:{flex:1,backgroundColor:'#080808'},header:{paddingHorizontal:18,paddingVertical:16,borderBottomWidth:1,borderBottomColor:'#29231A',flexDirection:'row',justifyContent:'space-between',alignItems:'center'},brand:{color:'#FFF',fontSize:22,fontWeight:'900',letterSpacing:1},gold:{color:GOLD,fontWeight:'800'},muted:{color:'#A6A6A6',fontSize:12,marginTop:5,lineHeight:18},coin:{borderWidth:1,borderColor:GOLD,borderRadius:20,paddingHorizontal:10,paddingVertical:7},coinText:{color:GOLD,fontSize:9,fontWeight:'800'},content:{padding:18,paddingBottom:28},heading:{color:'#FFF',fontSize:26,fontWeight:'800',marginBottom:16},hero:{backgroundColor:'#17130B',borderColor:'#57421C',borderWidth:1,borderRadius:18,padding:20,marginBottom:22},heroEyebrow:{color:GOLD,fontSize:10,fontWeight:'800',letterSpacing:1},heroTitle:{color:'#FFF',fontSize:24,fontWeight:'900',marginTop:12,lineHeight:31},section:{color:'#FFF',fontSize:18,fontWeight:'800',marginBottom:12},grid:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between'},tile:{width:'48%',backgroundColor:'#151515',borderColor:'#30291C',borderWidth:1,borderRadius:14,padding:14,marginBottom:12,minHeight:76,justifyContent:'center'},tileTitle:{color:'#FFF',fontSize:15,fontWeight:'800'},notice:{color:GOLD,backgroundColor:'#19150D',borderRadius:10,padding:12,marginTop:14,fontSize:12,lineHeight:18},panel:{backgroundColor:'#151515',borderColor:'#30291C',borderWidth:1,borderRadius:14,padding:16,marginBottom:14,gap:10},nav:{flexDirection:'row',borderTopWidth:1,borderTopColor:'#29231A',paddingTop:10,paddingBottom:34,backgroundColor:'#0D0D0D'},navItem:{flex:1,alignItems:'center',paddingVertical:8},navText:{color:'#777',fontSize:11,fontWeight:'700'},navActive:{color:GOLD},field:{backgroundColor:'#222',borderRadius:10,padding:13,color:'#FFF',marginTop:10},action:{backgroundColor:GOLD,borderRadius:10,padding:14,alignItems:'center',marginTop:12},actionText:{color:'#080808',fontWeight:'900'},error:{color:'#FF7777',fontSize:12},balance:{color:GOLD,fontSize:26,fontWeight:'900'}
+ safe:{flex:1,backgroundColor:'#080808'},header:{paddingHorizontal:18,paddingVertical:16,borderBottomWidth:1,borderBottomColor:'#29231A',flexDirection:'row',justifyContent:'space-between',alignItems:'center'},brand:{color:'#FFF',fontSize:22,fontWeight:'900',letterSpacing:1},gold:{color:GOLD,fontWeight:'800'},muted:{color:'#A6A6A6',fontSize:12,marginTop:5,lineHeight:18},coin:{borderWidth:1,borderColor:GOLD,borderRadius:20,paddingHorizontal:10,paddingVertical:7},coinText:{color:GOLD,fontSize:9,fontWeight:'800'},content:{padding:18,paddingBottom:28},heading:{color:'#FFF',fontSize:26,fontWeight:'800',marginBottom:16},hero:{backgroundColor:'#17130B',borderColor:'#57421C',borderWidth:1,borderRadius:18,padding:20,marginBottom:22},heroEyebrow:{color:GOLD,fontSize:10,fontWeight:'800',letterSpacing:1},heroTitle:{color:'#FFF',fontSize:24,fontWeight:'900',marginTop:12,lineHeight:31},section:{color:'#FFF',fontSize:18,fontWeight:'800',marginBottom:12},grid:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between'},tile:{width:'48%',backgroundColor:'#151515',borderColor:'#30291C',borderWidth:1,borderRadius:14,padding:14,marginBottom:12,minHeight:76,justifyContent:'center'},tileTitle:{color:'#FFF',fontSize:15,fontWeight:'800'},row:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},notice:{color:GOLD,backgroundColor:'#19150D',borderRadius:10,padding:12,marginTop:14,fontSize:12,lineHeight:18},panel:{backgroundColor:'#151515',borderColor:'#30291C',borderWidth:1,borderRadius:14,padding:16,marginBottom:14,gap:10},nav:{flexDirection:'row',borderTopWidth:1,borderTopColor:'#29231A',paddingTop:10,paddingBottom:34,backgroundColor:'#0D0D0D'},navItem:{flex:1,alignItems:'center',paddingVertical:8},navText:{color:'#777',fontSize:11,fontWeight:'700'},navActive:{color:GOLD},field:{backgroundColor:'#222',borderRadius:10,padding:13,color:'#FFF',marginTop:10},action:{backgroundColor:GOLD,borderRadius:10,padding:14,alignItems:'center',marginTop:12},actionText:{color:'#080808',fontWeight:'900'},error:{color:'#FF7777',fontSize:12},balance:{color:GOLD,fontSize:26,fontWeight:'900'}
 });
