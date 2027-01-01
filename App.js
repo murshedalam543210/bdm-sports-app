@@ -257,7 +257,7 @@ export default function App() {
           {!!selectedGame && <View style={styles.panel}>
             <Text style={styles.tileTitle}>{selectedGame}</Text>
             {selectedGame === 'Bingo Dice' ? <>
-              <Text style={styles.muted}>Three dice are rolled by the secure server. Triple = 6× payout, Pair = 2× payout, no match = stake lost. All coins are virtual.</Text>
+              <Text style={styles.muted}>Three dice are rolled by the secure server using unbiased cryptographic sampling. Gross payout: Triple (3 matching) = 6× stake; Pair (exactly 2 matching) = 2×; all different = 0. Odds: Triple 6/216 (2.78%); Pair 90/216 (41.67%); all different 120/216 (55.56%). Gross payout includes the returned stake. All coins are virtual; no cash value.</Text>
               <Text style={styles.muted}>Available wallet: {Number(wallet?.balance || 0).toLocaleString()} coins</Text>
               <TextInput value={gameStake} onChangeText={setGameStake} placeholder="Stake (10–1,000 coins)" placeholderTextColor="#888" keyboardType="number-pad" style={styles.field}/>
               <Pressable disabled={gameBusy} onPress={playBingoDice} style={styles.action}><Text style={styles.actionText}>{gameBusy ? 'Rolling…' : 'ROLL DICE'}</Text></Pressable>
