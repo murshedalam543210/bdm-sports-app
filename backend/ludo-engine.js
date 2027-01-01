@@ -27,9 +27,9 @@ export function rollDice(match,uid,value,now=new Date().toISOString()){
  if(p.sixesInRow>=3){p.sixesInRow=0;n.currentPlayer=(n.currentPlayer+1)%n.players.length;n.diceValue=null;n.phase="ROLL";}
  else {
    n.diceValue=value;
+   n.phase="MOVE";
    const moves=legalMoves(n,uid);
-   if(moves.length)n.phase="MOVE";
-   else {n.diceValue=null;n.phase="ROLL";if(value!==6)n.currentPlayer=(n.currentPlayer+1)%n.players.length;}
+   if(!moves.length){n.diceValue=null;n.phase="ROLL";if(value!==6)n.currentPlayer=(n.currentPlayer+1)%n.players.length;}
  }
  n.updatedAt=now;n.version++;return n;
 }
