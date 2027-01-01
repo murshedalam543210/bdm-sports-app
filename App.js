@@ -8,6 +8,39 @@ const games = ['Ludo', 'Pool', 'Jhandi Munda', 'Aviator', '777', 'Jackpot', 'Bin
 const tabs = ['Home', 'Games', 'Scores', 'Watch', 'Wallet', 'Referral'];
 function Tile({ title, subtitle, onPress }) { return <Pressable onPress={onPress} style={styles.tile}><Text style={styles.tileTitle}>{title}</Text>{!!subtitle && <Text style={styles.muted}>{subtitle}</Text>}</Pressable>; }
 
+const LUDO_COLORS = { RED:'#D94B4B', GREEN:'#36A66A', YELLOW:'#E8B84B', BLUE:'#4388D8' };
+const LUDO_TRACK = Array.from({length:52},(_,i)=> {
+  const side=Math.floor(i/13), step=i%13;
+  if(side===0)return [0,1+step];
+  if(side===1)return [1+step,14];
+  if(side===2)return [14,13-step];
+  return [13-step,0];
+});
+function LudoBoard({game,userUid,onTokenPress}) {
+  if(!game?.players?.length)return null;
+  const cells=Array.from({length:15},()=>Array.from({length:15},()=>[]));
+  LUDO_TRACK.forEach(([r,c],i)=>cells[r][c].push({label:'',color:i%13===0?LUDO_COLORS.RED:'#777'}));
+  const homes=[[0,0],[0,9],[9,9],[9,0]];
+  const colorOrder=['RED','GREEN','YELLOW','BLUE'];
+  game.players.forEach((p,pi)=>{
+    const color=LUDO_COLORS[p.color]||LUDO_COLORS[colorOrder[pi]];
+    p.tokens.forEach((pos,ti)=>{
+      let r,c;
+      if(pos===-1){const h=homes[colorOrder.indexOf(p.color)]||homes[pi];r=h[0]+1+(ti>>1)*2;c=h[1]+1+(ti%2)*2;}
+      else if(pos>=58){r=7;c=7;}
+      else {const idx=(p.startOffset+pos)%52;[r,c]=LUDO_TRACK[idx];}
+      cells[r][c].push({player:p,pi,ti,color,active:p.uid===userUid&&game.currentPlayer===pi&&game.phase==='MOVE'});
+    });
+  });
+  return <View style={{backgroundColor:'#171717',padding:4,borderRadius:12}}>
+    {cells.map((row,r)=><View key={r} style={{flexDirection:'row'}}>
+      {row.map((items,c)=><View key={c} style={{width:'6.666%',aspectRatio:1,backgroundColor:items[0]?.color||'#292929',borderWidth:0.5,borderColor:'#555',alignItems:'center',justifyContent:'center'}}>
+        {items.map((item,k)=>item.player?<Pressable key={k} disabled={!item.active} onPress={()=>onTokenPress(item.ti)} style={{width:'90%',height:'90%',borderRadius:20,backgroundColor:item.color,borderWidth:item.active?2:0,borderColor:'#fff',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:8,color:'#111',fontWeight:'bold'}}>{item.ti+1}</Text></Pressable>:null)}
+      </View>)}
+    </View>)}
+  </View>;
+}
+
 export default function App() {
   const [tab, setTab] = useState('Home');
   const [selectedGame, setSelectedGame] = useState('');
@@ -391,6 +424,7 @@ export default function App() {
               {!!ludoRoom.game && <>
                 <Text style={styles.section}>{ludoRoom.game.status} • {ludoRoom.game.phase}</Text>
                 {(ludoRoom.game.players||[]).map((p,i)=><View key={p.uid} style={styles.tile}><Text style={styles.tileTitle}>{p.displayName} • {p.color}</Text><Text style={styles.muted}>Tokens: {p.tokens.map(v=>v===-1?'Y':v===58?'✓':String(v)).join(' • ')}</Text>{p.uid===user?.uid&&ludoRoom.game.currentPlayer===i&&<Text style={styles.gold}>YOUR TURN</Text>}</View>)}
+                <LudoBoard game={ludoRoom.game} userUid={user?.uid} onTokenPress={ludoMove}/>
                 {ludoRoom.game.status==='COMPLETED' ? <Text style={styles.balance}>Winner: {ludoRoom.game.players.find(p=>p.uid===ludoRoom.game.winnerUid)?.displayName}</Text> : ludoRoom.game.players[ludoRoom.game.currentPlayer]?.uid===user?.uid ? <>
                   {ludoRoom.game.phase==='ROLL' ? <Pressable disabled={ludoBusy} onPress={ludoRoll} style={styles.action}><Text style={styles.actionText}>ROLL DICE</Text></Pressable> : <>
                     <Text style={styles.gold}>Dice: {ludoRoom.game.diceValue} • Choose token</Text>
